@@ -1,0 +1,761 @@
+/* RA — blanco y negro, sin iconos.
+   Movimiento: ease-out fuerte para entradas y respuestas, duraciones cortas,
+   solo transform / opacity / clip-path, hover solo con puntero fino. */
+
+:root {
+  --bg: #000;
+  --fg: #fff;
+  --dim: rgba(255, 255, 255, 0.5);
+  --faint: rgba(255, 255, 255, 0.28);
+  --line: rgba(255, 255, 255, 0.12);
+  --line-strong: rgba(255, 255, 255, 0.3);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+
+  --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  --side: 360px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--mono);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ───────────── estructura */
+
+.app {
+  display: grid;
+  grid-template-columns: 1fr var(--side);
+  height: 100vh;
+  height: 100dvh;
+}
+
+.stage {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.side {
+  border-left: 1px solid var(--line);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.side::-webkit-scrollbar {
+  display: none;
+}
+
+/* ───────────── tipografía */
+
+.label {
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.label b {
+  font-weight: 500;
+  color: var(--fg);
+  margin-left: 6px;
+}
+
+.dim {
+  color: var(--faint);
+}
+
+.sep {
+  color: var(--faint);
+  margin: 0 6px;
+}
+
+.brand {
+  position: absolute;
+  top: 22px;
+  left: 24px;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  pointer-events: none;
+}
+
+.brand-name {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.42em;
+}
+
+.brand-sub {
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 34px;
+  margin: 0;
+  text-align: center;
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+  pointer-events: none;
+  transition: opacity 600ms var(--ease-out);
+}
+
+/* firma, la misma que en Castill_ÓN */
+.colophon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 10px;
+  z-index: 5;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.3em;
+  color: var(--dim);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.colophon a {
+  color: inherit;
+  pointer-events: auto;
+  text-decoration: none;
+  transition: color 90ms linear;
+}
+
+.colophon a:focus-visible {
+  color: var(--fg);
+  outline: 1px solid var(--fg);
+  outline-offset: 3px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .colophon a:hover {
+    color: var(--fg);
+  }
+}
+
+body.has-drawn .hint {
+  opacity: 0;
+}
+
+/* ───────────── paneles */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.form-view {
+  position: relative;
+  aspect-ratio: 5 / 4;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.empty-note {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 300ms var(--ease-out);
+}
+
+.form-view.is-empty .empty-note {
+  opacity: 1;
+  transition-delay: 250ms;
+}
+
+/* con las guías visibles, el aviso no tapa la pirámide */
+.form-view.is-empty.has-guides .empty-note {
+  opacity: 0;
+  transition-delay: 0ms;
+}
+
+.stats {
+  display: flex;
+  justify-content: space-between;
+}
+
+/* ───────────── caras */
+
+.faces {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.face {
+  display: grid;
+  grid-template-columns: 34px 54px 1fr 40px 38px;
+  align-items: center;
+  gap: 10px;
+  height: 33px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  transition: opacity 240ms var(--ease-out);
+}
+
+.face.is-back {
+  opacity: 0.42;
+}
+
+.face-name {
+  display: grid;
+  place-items: center;
+  height: 22px;
+  border: 1px solid var(--line-strong);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  position: relative;
+  overflow: hidden;
+}
+
+/* inversión al dibujar: la cara activa se vuelve blanca */
+.face-name::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--fg);
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+
+.face-name span {
+  position: relative;
+  mix-blend-mode: difference;
+}
+
+.face.is-drawing .face-name::before {
+  opacity: 1;
+}
+
+.face-role {
+  color: var(--dim);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.meter {
+  position: relative;
+  height: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.meter-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--fg);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.meter-act {
+  position: absolute;
+  inset: -3px 0;
+  background: var(--fg);
+  opacity: 0;
+  transform-origin: left center;
+}
+
+.face-ink {
+  text-align: right;
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.face-sound {
+  text-align: right;
+  color: var(--faint);
+  font-size: 10.5px;
+  transition: color 160ms var(--ease-out);
+}
+
+/* la nota se enciende cuando su banda suena */
+.face.is-sounding .face-sound {
+  color: var(--fg);
+}
+
+#sound-toggle[aria-pressed='false'] {
+  color: var(--dim);
+}
+
+/* ───────────── controles */
+
+.controls {
+  gap: 11px;
+}
+
+.control {
+  display: grid;
+  grid-template-columns: 84px 1fr 28px;
+  align-items: center;
+  gap: 12px;
+}
+
+/* valores más largos ("1.5 min") */
+.control-wide {
+  grid-template-columns: 84px 1fr 52px;
+}
+
+/* pestañas: subrayado que se desliza; el contenido se funde sin mover nada
+   (los paneles están apilados en la misma celda: la altura no cambia) */
+.tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+
+.tabs button {
+  height: 30px;
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 180ms var(--ease-out);
+}
+
+.tabs button[aria-selected='true'] {
+  color: var(--fg);
+}
+
+.tabs button:focus-visible {
+  outline: 1px solid var(--fg);
+  outline-offset: -3px;
+}
+
+.tabs-thumb {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 20%;
+  height: 1px;
+  background: var(--fg);
+  transform: translateX(calc(var(--tab, 0) * 100%));
+  transition: transform 260ms var(--ease-out);
+}
+
+.tab-panels {
+  display: grid;
+}
+
+.tab-panel {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  transition:
+    opacity 180ms var(--ease-out),
+    filter 180ms var(--ease-out);
+}
+
+.tab-panel:not(.is-active) {
+  visibility: hidden;
+  opacity: 0;
+  filter: blur(2px);
+  pointer-events: none;
+  transition:
+    opacity 120ms var(--ease-out),
+    filter 120ms var(--ease-out),
+    visibility 0s linear 120ms;
+}
+
+.note {
+  margin: 2px 0 0;
+  line-height: 1.6;
+  text-transform: none;
+  letter-spacing: 0.04em;
+}
+
+/* selector de estilo: la pastilla blanca se desliza, el texto se invierte */
+.segmented {
+  grid-column: 2 / -1;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  height: 30px;
+  border: 1px solid var(--line-strong);
+}
+
+.segmented button {
+  position: relative;
+  z-index: 1;
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 200ms var(--ease-out);
+}
+
+.segmented button[aria-checked='true'] {
+  color: var(--bg);
+}
+
+.segmented button:focus-visible {
+  outline: 1px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.segmented-thumb {
+  position: absolute;
+  inset: 2px auto 2px 2px;
+  width: calc((100% - 4px) / 3);
+  background: var(--fg);
+  transform: translateX(0);
+  transition: transform 260ms var(--ease-out);
+}
+
+.segmented[data-value='cristal'] .segmented-thumb {
+  transform: translateX(100%);
+}
+
+.segmented[data-value='coral'] .segmented-thumb,
+.segmented[data-value='explosion'] .segmented-thumb {
+  transform: translateX(200%);
+}
+
+.segmented[data-value='deriva'] .segmented-thumb {
+  transform: translateX(100%);
+}
+
+/* muestra del tono elegido (el único color de la interfaz: es el del resultado) */
+.swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  vertical-align: middle;
+  border: 1px solid var(--line-strong);
+}
+
+.rule {
+  height: 1px;
+  background: var(--line);
+  margin: 2px 0;
+}
+
+.value {
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 20px;
+  background: transparent;
+  margin: 0;
+  cursor: pointer;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 1px;
+  background: var(--line-strong);
+}
+
+input[type='range']::-moz-range-track {
+  height: 1px;
+  background: var(--line-strong);
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--fg);
+  border: none;
+  transition: transform 160ms var(--ease-out);
+}
+
+input[type='range']::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--fg);
+  border: none;
+  transition: transform 160ms var(--ease-out);
+}
+
+input[type='range']:active::-webkit-slider-thumb {
+  transform: scale(1.3);
+}
+
+input[type='range']:active::-moz-range-thumb {
+  transform: scale(1.3);
+}
+
+input[type='range']:focus-visible {
+  outline: none;
+}
+
+input[type='range']:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 4px var(--fg);
+}
+
+.buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.btn {
+  position: relative;
+  height: 36px;
+  padding: 0 12px;
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 160ms var(--ease-out),
+    border-color 160ms var(--ease-out);
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
+
+.btn:focus-visible,
+.text-btn:focus-visible {
+  outline: 1px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.btn.hold {
+  grid-column: 1 / -1;
+  overflow: hidden;
+}
+
+/* mantener para borrar: el relleno avanza lineal mientras se mantiene,
+   y vuelve rápido con ease-out si se suelta antes */
+.hold-fill {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--fg);
+  color: var(--bg);
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path 200ms var(--ease-out);
+}
+
+.btn.hold.is-holding .hold-fill {
+  clip-path: inset(0 0 0 0);
+  transition: clip-path 1100ms linear;
+}
+
+.btn.hold.is-holding {
+  transform: scale(0.98);
+}
+
+.text-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--fg);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 4px;
+  transition: text-decoration-color 160ms var(--ease-out);
+}
+
+.keys {
+  margin: 2px 0 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover {
+    border-color: var(--fg);
+  }
+
+  .text-btn:hover {
+    text-decoration-color: var(--fg);
+  }
+
+  .segmented button[aria-checked='false']:hover,
+  .tabs button[aria-selected='false']:hover {
+    color: var(--fg);
+  }
+}
+
+/* ───────────── entrada escalonada */
+
+.enter {
+  animation: enter 700ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 70ms + 150ms);
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(4px);
+  }
+}
+
+/* .hint usa opacity para desaparecer: la animación no debe fijarla */
+.hint.enter,
+.viewer-hint.enter {
+  animation-fill-mode: backwards;
+}
+
+/* ───────────── ventana de la forma */
+
+body.viewer .viewer-view {
+  position: fixed;
+  inset: 0;
+  aspect-ratio: auto;
+  border: none;
+}
+
+.viewer-label {
+  position: fixed;
+  left: 24px;
+  top: 22px;
+  margin: 0;
+  pointer-events: none;
+}
+
+.viewer-hint {
+  position: fixed;
+  left: 24px;
+  bottom: 22px;
+  margin: 0;
+  pointer-events: none;
+  transition: opacity 400ms var(--ease-out);
+}
+
+body.viewer:fullscreen .viewer-hint,
+body.viewer.is-fullscreen .viewer-hint {
+  opacity: 0;
+}
+
+/* ───────────── pantallas estrechas */
+
+@media (max-width: 860px) {
+  html,
+  body {
+    overflow: auto;
+  }
+
+  .app {
+    grid-template-columns: 1fr;
+    grid-template-rows: 64vh auto;
+    height: auto;
+  }
+
+  .side {
+    border-left: none;
+    border-top: 1px solid var(--line);
+    overflow: visible;
+  }
+
+  .form-view:not(.viewer-view) {
+    max-width: 420px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enter {
+    animation: fade 300ms linear both;
+  }
+
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+
+  .btn,
+  .btn:active,
+  .btn.hold.is-holding {
+    transform: none;
+  }
+}
+
+/* "implosión" y "explosión" son largas: algo menos de espacio entre letras */
+#death-mode button {
+  letter-spacing: 0.07em;
+}

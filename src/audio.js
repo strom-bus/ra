@@ -1,0 +1,797 @@
+// Motor de sonido: atmosférico, a partir de ruido blanco.
+//
+// Cada control de la interfaz es un control clásico de sintetizador:
+//
+//   base            ruido blanco estéreo, como viento (paso bajo suave). Solo suena si hay
+//                   forma: su nivel sigue a la geometría (sin forma, silencio)
+//   caras I–IV      una banda resonante del ruido por cara, afinadas en quintas y octavas.
+//                   Suena según su tinta y cuánto mira hacia ti; "arriba" sube una
+//                   octava y "abajo" baja una (al girar, el acorde cambia)
+//   trazo (dibujar) un soplo filtrado que sigue la velocidad del trazo
+//   trazo (grosor)  filtro paso alto: trazo fino, sonido delgado; grueso, con cuerpo
+//   tono            la nota base (escala pentatónica)
+//   saturación      resonancia de las bandas (de soplo a tono) + saturación (drive)
+//   opacidad        reverb: cuanto más transparente, más mojado
+//   estilo          inflado: cálido, más abierto cuanto más forma · cristal: resonador de
+//                   peine, resuena más cuanto más cristal · coral: crepitar, más denso
+//                   cuantas más ramas vivas
+//   detalle         al máximo, limpio; al bajar entra un oscilador y un bitcrusher
+//   giro X, Y, Z    LFO: barrido del filtro paso bajo · autopan · vibrato de las bandas
+//   luz A / luz B   Leslie de dos rotores: A es la bocina (agudos), B el tambor (graves).
+//                   órbita = velocidad del rotor (con inercia) · posición = paneo y brillo
+//                   color = formante · intensidad = nivel
+//   vida            largo de la reverb y de las envolventes
+//   muerte          cada trozo que se desprende suena: granos de ruido afinados a la nota
+//                   de su cara, panoramizados donde está y siguiendo su viaje
+//     final         deriva: granos que se alejan · explosión: chasquidos que caen de tono
+//                   al salir · implosión: crecen al revés, suben de tono hacia el centro y
+//                   se cortan al llegar. Solo suenan los trozos que de verdad se desprenden
+//     trozos        más grandes: menos sucesos, más graves, rodadas de varios granos
+//     partículas    finas: agudas y afinadas · gruesas: graves y con más ruido
+//     desprende     lento: granos que aparecen despacio · rápido: chasquidos
+//     vuelo         cuánto dura cada grano y cuánto recorre en el estéreo
+//     remolino      vibrato y giro en el estéreo de todo el polvo
+//   masa            cuanto más grande la forma, más retumbe grave
+//
+//   compuerta       al final de todo: solo hay sonido si hay forma o partículas a la vista.
+//                   Se abre con un fundido al aparecer forma y se cierra con otro cuando
+//                   se apaga la última partícula (también corta la cola de la reverb)
+//   nube            el polvo que vuela suena mientras se ve: su nivel sigue a las
+//                   partículas visibles y su paneo a dónde están
+//
+// level (0..1) es la amplitud de salida: la forma la usa para "respirar".
+
+const NOTE_NAMES = ['do', 'do#', 're', 're#', 'mi', 'fa', 'fa#', 'sol', 'sol#', 'la', 'la#', 'si'];
+const PENTA = [0, 2, 4, 7, 9];
+const FACE_HARM = [2, 3, 4, 6]; // octava, quinta, doble octava, quinta: un acorde abierto
+const ROLE_MUL = { arriba: 2, lado: 1, abajo: 0.5 };
+const MAX_ROT = 0.6; // rad/s del giro con el deslizador al 100
+const GRAIN_RATIOS = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2]; // grados pentatónicos sobre la nota de la cara
+
+const CRUSHER_SRC = `
+class RaCrusher extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [
+      { name: 'bits', defaultValue: 16, minValue: 1, maxValue: 16 },
+      { name: 'down', defaultValue: 1, minValue: 1, maxValue: 64 },
+      { name: 'mix', defaultValue: 0, minValue: 0, maxValue: 1 },
+    ];
+  }
+  constructor() {
+    super();
+    this.phase = [0, 0];
+    this.hold = [0, 0];
+  }
+  process(inputs, outputs, params) {
+    const input = inputs[0];
+    const output = outputs[0];
+    const step = Math.pow(0.5, params.bits[0] - 1);
+    const pre = 5; // el ruido es suave: se amplifica antes de cuantizar y se baja después
+    const down = params.down[0];
+    const mix = params.mix[0];
+    for (let c = 0; c < output.length; c++) {
+      const i = input[c] || input[0];
+      const o = output[c];
+      if (!i) { o.fill(0); continue; }
+      for (let n = 0; n < o.length; n++) {
+        this.phase[c] += 1;
+        if (this.phase[c] >= down) {
+          this.phase[c] -= down;
+          this.hold[c] = (step * Math.round((i[n] * pre) / step)) / pre;
+        }
+        o[n] = i[n] * (1 - mix) + this.hold[c] * mix;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('ra-crusher', RaCrusher);
+`;
+
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+function noteName(freq) {
+  const m = Math.round(69 + 12 * Math.log2(freq / 440));
+  return `${NOTE_NAMES[((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`;
+}
+
+export class SoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.ready = false;
+    this.starting = null;
+    this.enabled = true;
+    this.volume = 0.6;
+    this.level = 0;
+
+    // parámetros (se guardan aunque el audio no haya arrancado)
+    this.form = { style: 'inflado', detail: 7, look: { hue: 200, sat: 0, opacity: 1 } };
+    this.life = 30000;
+    this.death = { mode: 'deriva', chunk: 44, size: 50, detach: 50, flight: 50, swirl: 25 };
+    this.presence = 0; // cuánta forma hay (0 nada … 1 mucha): el fondo la sigue
+    this._lastBed = 0;
+    this._lastGate = 0;
+    this.brushPx = 14;
+    this.lights = null;
+    this.f0 = 110;
+
+    this.faceNotes = ['—', '—', '—', '—'];
+    this.faceLevels = [0, 0, 0, 0];
+    this._faceRole = ['lado', 'lado', 'lado', 'lado'];
+    this._stroke = { active: false, face: 0, speed: 0, u: 0.5, pressure: 0.5, width: 14 };
+    this._grainBudget = 0;
+    this._last = new Map();
+    this._updateNotes();
+  }
+
+  // ───────────────────────────── arranque
+
+  // Los navegadores exigen un gesto del usuario para arrancar el audio.
+  start() {
+    if (this.ready || this.starting) return this.starting;
+    this.starting = this._build().catch((err) => {
+      console.warn('sonido: no se pudo arrancar', err);
+      this.starting = null;
+    });
+    return this.starting;
+  }
+
+  async _build() {
+    const ctx = new AudioContext({ latencyHint: 'playback' });
+    this.ctx = ctx;
+    if (ctx.state === 'suspended') ctx.resume();
+    let crusher = null;
+    try {
+      const url = URL.createObjectURL(new Blob([CRUSHER_SRC], { type: 'application/javascript' }));
+      await ctx.audioWorklet.addModule(url);
+      crusher = new AudioWorkletNode(ctx, 'ra-crusher', { outputChannelCount: [2] });
+    } catch {
+      crusher = null; // sin worklet: sin bitcrusher
+    }
+
+    const g = (v = 1) => {
+      const n = ctx.createGain();
+      n.gain.value = v;
+      return n;
+    };
+    const bq = (type, freq, Q = 0.707, gain = 0) => {
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = freq;
+      f.Q.value = Q;
+      f.gain.value = gain;
+      return f;
+    };
+    const lfo = () => {
+      const o = ctx.createOscillator();
+      o.frequency.value = 0;
+      o.start();
+      return o;
+    };
+
+    // ── fuentes
+    const sr = ctx.sampleRate;
+    const noiseBuf = ctx.createBuffer(2, sr * 4, sr);
+    for (let c = 0; c < 2; c++) {
+      const d = noiseBuf.getChannelData(c);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuf = noiseBuf;
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuf;
+    noise.loop = true;
+    noise.start();
+
+    const preMix = g(1);
+    // el fondo (viento, retumbe, oscilador) solo existe si hay forma
+    this.bed = g(0);
+    this.bed.connect(preMix);
+
+    // viento de base
+    this.wash = bq('lowpass', 700, 0.5);
+    this.washGain = g(0.16);
+    noise.connect(this.wash).connect(this.washGain).connect(this.bed);
+
+    // una banda resonante por cara
+    this.bands = FACE_HARM.map(() => {
+      const filter = bq('bandpass', 220, 4);
+      const gain = g(0);
+      noise.connect(filter).connect(gain).connect(preMix);
+      return { filter, gain };
+    });
+
+    // soplo del trazo
+    this.brush = { filter: bq('bandpass', 800, 3), gain: g(0), pan: ctx.createStereoPanner() };
+    noise.connect(this.brush.filter).connect(this.brush.gain).connect(this.brush.pan).connect(preMix);
+
+    // retumbe de la masa
+    this.rumble = bq('lowpass', 95, 0.9);
+    this.rumbleGain = g(0);
+    noise.connect(this.rumble).connect(this.rumbleGain).connect(this.bed);
+
+    // oscilador del low poly
+    this.oscs = [-8, 8].map((cents) => {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.detune.value = cents;
+      o.start();
+      return o;
+    });
+    this.sub = ctx.createOscillator();
+    this.sub.type = 'sine';
+    this.sub.start();
+    this.oscFilter = bq('lowpass', 1600, 0.8);
+    this.oscGain = g(0);
+    for (const o of this.oscs) o.connect(this.oscFilter);
+    const subGain = g(0.6);
+    this.sub.connect(subGain).connect(this.oscFilter);
+    this.oscFilter.connect(this.oscGain).connect(this.bed);
+
+    // ── bitcrusher (detalle)
+    this.crusher = crusher;
+    const styleIn = g(1);
+    if (crusher) preMix.connect(crusher).connect(styleIn);
+    else preMix.connect(styleIn);
+
+    // ── estilo
+    const styleOut = g(1);
+    // inflado: cálido y redondo
+    this.gInflado = g(1);
+    this.infladoLp = bq('lowpass', 900, 0.6);
+    styleIn.connect(bq('lowshelf', 220, 0.7, 5)).connect(this.infladoLp).connect(this.gInflado).connect(styleOut);
+    // cristal: resonador de peine afinado (metálico)
+    this.gCristal = g(0);
+    this.comb = ctx.createDelay(0.05);
+    this.comb.delayTime.value = 0.004;
+    this.combFb = g(0.6);
+    const combFb = this.combFb;
+    const combIn = g(0.32);
+    const combHp = bq('highpass', 260, 0.7);
+    styleIn.connect(combIn).connect(this.comb);
+    this.comb.connect(combFb).connect(this.comb);
+    this.comb.connect(combHp).connect(this.gCristal).connect(styleOut);
+    styleIn.connect(g(0.25)).connect(this.gCristal);
+    // coral: crepitar poroso (el ruido pasa por una compuerta de chasquidos)
+    this.gCoral = g(0);
+    const crackleBuf = ctx.createBuffer(1, sr * 3, sr);
+    {
+      const d = crackleBuf.getChannelData(0);
+      const count = 3 * 42;
+      for (let k = 0; k < count; k++) {
+        const at = Math.floor(Math.random() * d.length);
+        const amp = Math.random() ** 2;
+        const decay = sr * (0.002 + Math.random() * 0.012);
+        for (let i = 0; i < decay * 5 && at + i < d.length; i++) d[at + i] += amp * Math.exp(-i / decay);
+      }
+    }
+    const crackle = ctx.createBufferSource();
+    this.crackle = crackle;
+    crackle.buffer = crackleBuf;
+    crackle.loop = true;
+    crackle.start();
+    const gate = g(0.08);
+    const crackleDepth = g(2.4);
+    crackle.connect(crackleDepth).connect(gate.gain);
+    styleIn.connect(gate).connect(bq('bandpass', 1900, 0.55)).connect(g(2.2)).connect(this.gCoral).connect(styleOut);
+
+    // ── drive (saturación) y filtros
+    this.drive = ctx.createWaveShaper();
+    this.drive.oversample = '2x';
+    this.driveMakeup = g(1.3);
+    this.hp = bq('highpass', 40, 0.6);
+    this.lp = bq('lowpass', 9000, 0.6);
+    styleOut.connect(this.drive).connect(this.driveMakeup).connect(this.hp).connect(this.lp);
+
+    // ── Leslie: tambor (luz B, graves) y bocina (luz A, agudos)
+    const lesOut = g(1);
+    const makeRotor = (input, { amDepth, dopDepth }) => {
+      const delay = ctx.createDelay(0.05);
+      delay.delayTime.value = 0.005;
+      const split = ctx.createChannelSplitter(2);
+      const merge = ctx.createChannelMerger(2);
+      const gl = g(1);
+      const gr = g(1);
+      input.connect(delay).connect(split);
+      split.connect(gl, 0);
+      split.connect(gr, 1);
+      gl.connect(merge, 0, 0);
+      gr.connect(merge, 0, 1);
+      const osc = lfo();
+      const amL = g(0);
+      const amR = g(0);
+      const dop = g(0);
+      osc.connect(amL).connect(gl.gain);
+      osc.connect(amR).connect(gr.gain);
+      osc.connect(dop).connect(delay.delayTime);
+      const tone = bq('peaking', 1000, 1.2, 0);
+      const shelf = bq('highshelf', 3000, 0.7, 0);
+      const level = g(0.8);
+      const pan = ctx.createStereoPanner();
+      merge.connect(tone).connect(shelf).connect(level).connect(pan).connect(lesOut);
+      return { osc, amL, amR, dop, tone, shelf, level, pan, amDepth, dopDepth, rate: 0 };
+    };
+    const drumIn = bq('lowpass', 800, 0.6);
+    const hornIn = bq('highpass', 800, 0.6);
+    this.lp.connect(drumIn);
+    this.lp.connect(hornIn);
+    const drumIn2 = bq('lowpass', 800, 0.6);
+    const hornIn2 = bq('highpass', 800, 0.6);
+    drumIn.connect(drumIn2);
+    hornIn.connect(hornIn2);
+    this.horn = makeRotor(hornIn2, { amDepth: 0.45, dopDepth: 0.0006 }); // luz A
+    this.drum = makeRotor(drumIn2, { amDepth: 0.3, dopDepth: 0.0003 });  // luz B
+
+    // ── autopan, reverb, salida
+    this.autopan = ctx.createStereoPanner();
+    lesOut.connect(this.autopan);
+    this.dry = g(0.8);
+    this.wet = g(0.3);
+    this.master = g(0);
+    this.autopan.connect(this.dry).connect(this.master);
+    this.autopan.connect(this.wet);
+    this.verbs = [0, 1].map(() => {
+      const conv = ctx.createConvolver();
+      const gain = g(0);
+      this.wet.connect(conv).connect(gain).connect(this.master);
+      return { conv, gain };
+    });
+    this.verbActive = 0;
+
+    // polvo: los granos pasan por el remolino (vibrato con un retardo modulado y giro
+    // en el estéreo); los golpes de la explosión y la implosión, directo
+    this.grainBus = g(1);
+    this.swirlDelay = ctx.createDelay(0.05);
+    this.swirlDelay.delayTime.value = 0.004;
+    this.swirlPan = ctx.createStereoPanner();
+    this.grainOut = g(1);
+    this.grainBus.connect(this.swirlDelay).connect(this.swirlPan).connect(this.grainOut);
+    this.grainOut.connect(this.master);
+    this.grainOut.connect(g(0.8)).connect(this.wet);
+    this.swirlVib = lfo();
+    this.swirlVibDepth = g(0);
+    this.swirlVib.connect(this.swirlVibDepth).connect(this.swirlDelay.delayTime);
+    this.swirlSpin = lfo();
+    this.swirlSpinDepth = g(0);
+    this.swirlSpin.connect(this.swirlSpinDepth).connect(this.swirlPan.pan);
+
+    // nube: el polvo que vuela, mientras se ve
+    this.cloud = { filter: bq('bandpass', 3000, 1.3), gain: g(0), pan: ctx.createStereoPanner() };
+    noise.connect(this.cloud.filter).connect(this.cloud.gain).connect(this.cloud.pan).connect(this.grainBus);
+
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -12;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 10;
+    limiter.attack.value = 0.004;
+    limiter.release.value = 0.25;
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 512;
+    this._buf = new Float32Array(this.analyser.fftSize);
+    const trim = g(2);
+    this.gate = g(0);
+    this.master.connect(this.gate).connect(trim).connect(limiter).connect(this.analyser).connect(ctx.destination);
+
+    // ── LFO del giro
+    this.lfoX = lfo();
+    this.lfoXDepth = g(0);
+    this.lfoX.connect(this.lfoXDepth).connect(this.lp.detune);
+    this.lfoY = lfo();
+    this.lfoYDepth = g(0);
+    this.lfoY.connect(this.lfoYDepth).connect(this.autopan.pan);
+    this.lfoZ = lfo();
+    this.lfoZDepth = g(0);
+    this.lfoZ.connect(this.lfoZDepth);
+    for (const b of this.bands) this.lfoZDepth.connect(b.filter.detune);
+    for (const o of this.oscs) this.lfoZDepth.connect(o.detune);
+
+    this.ready = true;
+    this._applyAll();
+    this._setVerb(true);
+    this._glide(this.master.gain, this.enabled ? this.volume : 0, 1.2); // entra despacio
+  }
+
+  // ───────────────────────────── controles
+
+  setEnabled(on) {
+    this.enabled = on;
+    if (!this.ready) return;
+    if (on && this.ctx.state === 'suspended') this.ctx.resume();
+    this._glide(this.master.gain, on ? this.volume : 0, 0.25);
+  }
+
+  setVolume(v) {
+    this.volume = v;
+    if (this.ready && this.enabled) this._glide(this.master.gain, v, 0.08);
+  }
+
+  setForm({ style, detail, look }) {
+    if (style) this.form.style = style;
+    if (detail !== undefined) this.form.detail = detail;
+    if (look) this.form.look = { ...this.form.look, ...look };
+    this._updateNotes();
+    if (this.ready) this._applyForm();
+  }
+
+  setLife(ms) {
+    this.life = ms;
+    if (!this.ready) return;
+    clearTimeout(this._verbTimer);
+    this._verbTimer = setTimeout(() => this._setVerb(), 250);
+  }
+
+  setBrush(px) {
+    this.brushPx = px;
+    if (this.ready) this._applyBrush();
+  }
+
+  setLights(states) {
+    this.lights = states;
+    if (this.ready) this._applyLights();
+  }
+
+  setDeath(d) {
+    this.death = { ...this.death, ...d };
+    if (this.ready) this._applyDeath();
+  }
+
+  // ── trazo
+  strokeStart(face) {
+    this._stroke.active = true;
+    this._stroke.face = face;
+  }
+
+  strokePoint(face, p) {
+    const s = this._stroke;
+    s.face = face;
+    s.speed = p.speed;
+    s.u = p.u;
+    s.pressure = p.pressure ?? 0.5;
+    s.width = p.width;
+  }
+
+  strokeEnd() {
+    this._stroke.active = false;
+  }
+
+  // Trozos que se desprenden en este cuadro.
+  // pieces: [{ n (granos), face, x, y (pantalla, -1..1), key }] · tiempos del polvo en ms
+  dust(pieces, { detachMs, dustMs }) {
+    if (!this.ready || !this.enabled || !pieces.length) return;
+    const now = this.ctx.currentTime;
+    const { mode, size, chunk, detach } = this.death;
+    const sizeK = size / 100;     // 0 finas … 1 gruesas
+    const chunkK = chunk / 100;   // 0 granos sueltos … 1 trozos grandes
+    const detK = detach / 100;    // 0 lento … 1 rápido
+    const flight = dustMs / 1000;
+    // desprenderse lento: el grano aparece (300 ms); rápido: un chasquido (2 ms)
+    const attack = 0.002 * 150 ** (1 - detK);
+    const tail = Math.min(2.5, Math.max(0.05, flight * 0.2)) * (0.6 + 0.8 * sizeK);
+    // finas: hasta 2.6 octavas arriba de la cara; gruesas y en trozos grandes, abajo
+    const octave = 2.6 - sizeK * 3 - chunkK * 1.2;
+    // un trozo se desmorona: sus granos caen uno tras otro
+    const gap = 0.012 + (1 - detK) * 0.09;
+    for (const pc of pieces) {
+      if (this._grainBudget < 1) break;
+      const base = this._bandFreq(pc.face) * GRAIN_RATIOS[(Math.random() * GRAIN_RATIOS.length) | 0];
+      const f0 = base * 2 ** Math.round(octave + (Math.random() - 0.5) * 1.4);
+      let grains = Math.min(6, 1 + Math.floor(Math.log2(1 + pc.n) * (0.5 + chunkK * 1.5)));
+      if (mode === 'implosion') grains = Math.min(grains, 2); // cada grano ya es largo
+      // el nivel sigue al tamaño del trozo
+      const amp = (0.05 + 0.08 * Math.min(1, Math.sqrt(pc.n) / 4)) / Math.sqrt(grains);
+      for (let j = 0; j < grains && this._grainBudget >= 1; j++) {
+        this._grainBudget -= 1;
+        const f = Math.min(9500, Math.max(70, f0 * (j ? GRAIN_RATIOS[(Math.random() * 4) | 0] : 1)));
+        this._grain({
+          at: now + j * gap * (0.6 + 0.8 * Math.random()) + Math.random() * 0.02,
+          f,
+          Q: (3 + 14 * (1 - sizeK)) * (0.7 + 0.6 * Math.random()),
+          amp: amp * (0.6 + 0.4 * Math.random()),
+          attack,
+          tail: tail * (0.7 + 0.6 * Math.random()),
+          flight,
+          pan: Math.max(-0.95, Math.min(0.95, pc.x * 0.9 + (Math.random() - 0.5) * 0.15)),
+          mode,
+        });
+      }
+    }
+  }
+
+  // un grano de ruido afinado; su envolvente, su tono y su paneo siguen al polvo
+  _grain({ at, f, Q, amp, attack, tail, flight, pan, mode }) {
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true; // los granos de la implosión pueden durar más que el ruido guardado
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    const env = ctx.createGain();
+    const panner = ctx.createStereoPanner();
+    const a = amp * Math.sqrt(Q) / 2.5; // una banda angosta deja pasar menos ruido
+    const side = Math.sign(pan) || (Math.random() < 0.5 ? -1 : 1);
+    const G = env.gain, F = filter.frequency, P = panner.pan;
+    G.setValueAtTime(0, at);
+    P.setValueAtTime(pan, at);
+    let end;
+    if (mode === 'implosion') {
+      // al revés: crece hacia el centro, sube de tono y se corta al llegar
+      const dur = Math.min(6, Math.max(0.3, flight * 0.9)) * (0.7 + 0.3 * Math.random());
+      filter.Q.value = Q;
+      F.setValueAtTime(f * 0.5, at);
+      F.exponentialRampToValueAtTime(f * 1.6, at + dur);
+      G.setValueAtTime(0.0001, at);
+      G.exponentialRampToValueAtTime(a * 0.7, at + dur);
+      G.linearRampToValueAtTime(0, at + dur + 0.015);
+      P.linearRampToValueAtTime(0, at + dur);
+      end = at + dur + 0.03;
+    } else if (mode === 'explosion') {
+      // sale de golpe: chasquido, cae de tono y vuela hacia su lado
+      const at2 = Math.min(attack, 0.006);
+      filter.Q.value = Q * 0.6;
+      F.setValueAtTime(f * 1.8, at);
+      F.exponentialRampToValueAtTime(f * 0.45, at + at2 + tail * 0.8);
+      G.linearRampToValueAtTime(a * 0.8, at + at2);
+      G.setTargetAtTime(0, at + at2, tail * 0.22);
+      P.linearRampToValueAtTime(Math.max(-1, Math.min(1, pan + side * 0.9)), at + at2 + tail * 0.4);
+      end = at + at2 + tail * 1.2;
+    } else {
+      // deriva: aparece, se aleja hacia su lado y baja un poco de tono
+      filter.Q.value = Q;
+      F.setValueAtTime(f, at);
+      F.exponentialRampToValueAtTime(f * 0.85, at + attack + tail);
+      G.linearRampToValueAtTime(a, at + attack);
+      G.setTargetAtTime(0, at + attack, tail / 3);
+      P.linearRampToValueAtTime(Math.max(-1, Math.min(1, pan + side * 0.6)), at + attack + tail * 1.2);
+      end = at + attack + tail * 1.5;
+    }
+    src.connect(filter).connect(env).connect(panner).connect(this.grainBus);
+    src.start(at, Math.random() * 3);
+    src.stop(end);
+  }
+
+  undo() {}
+
+  // borrar todo: el filtro se cierra un instante y vuelve
+  clear() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this.lp.frequency.cancelScheduledValues(t);
+    this.lp.frequency.setTargetAtTime(220, t, 0.08);
+    this.lp.frequency.setTargetAtTime(9000, t + 0.45, 0.4);
+  }
+
+  // ───────────────────────────── cada cuadro
+
+  // faces: estados de las caras · speeds: velocidad efectiva de cada eje (rad/s)
+  // mass: cuánta forma hay (granos vivos y lo que queda de los que se desprenden) ·
+  // branches: ramas vivas del coral
+  // particles: { energy (partículas visibles × opacidad), x (pantalla) }
+  update(faces, dt, { speeds = [0, 0, 0], mass = 0, branches = 0, particles = { energy: 0, x: 0 } } = {}) {
+    this._grainBudget = Math.min(24, this._grainBudget + dt * 60);
+    if (!this.ready) return;
+    const life = this.life;
+    const tau = Math.min(1.2, Math.max(0.06, (life / 1000) * 0.02)); // envolvente: más vida, más lenta
+    const sat = this.form.look.sat;
+    const Q = 1.5 + sat * 26;
+    const qComp = Math.sqrt(Q) / 2.2; // una banda más angosta deja pasar menos ruido
+
+    // caras
+    faces.forEach((f, i) => {
+      const facing = Math.max(0, f.facing);
+      const ink = f.ink > 0.0005 ? Math.pow(f.ink * 8, 0.6) : 0;
+      const lvl = Math.min(1.2, ink * (0.3 + 0.7 * facing) * 0.55 + f.activity * 0.4);
+      this.faceLevels[i] = Math.min(1, lvl);
+      const b = this.bands[i];
+      this._glide(b.gain.gain, lvl * qComp * 0.5, tau);
+      this._glide(b.filter.Q, Q, 0.2);
+      if (f.role !== this._faceRole[i]) {
+        this._faceRole[i] = f.role;
+        this._updateNotes();
+      }
+      this._glide(b.filter.frequency, this._bandFreq(i), 0.25);
+    });
+
+    // soplo del trazo
+    const s = this._stroke;
+    const sp = s.active ? clamp01(s.speed / 1.4) : 0;
+    const bf = this._bandFreq(s.face) * (1 + sp * 2.5);
+    this._glide(this.brush.filter.frequency, Math.min(9000, bf), 0.04);
+    this._glide(this.brush.filter.Q, 10 / (1 + s.width / 6), 0.1);
+    this._glide(this.brush.gain.gain, s.active ? (0.12 + sp * 0.55) * (0.7 + 0.6 * s.pressure) : 0, s.active ? 0.03 : 0.18);
+    this._glide(this.brush.pan.pan, (s.u - 0.5) * 1.4, 0.05);
+
+    // masa: el fondo aparece con la forma y se va con ella
+    const p = mass > 0.05 ? 1 - Math.exp(-mass / 30) : 0;
+    this.presence = p;
+    this._glide(this.bed.gain, p, p > this._lastBed ? 0.5 : 0.8);
+    this._lastBed = p;
+
+    // partículas: la nube suena mientras se ven, con su paneo
+    const pe = particles.energy;
+    const cloudK = pe > 1 ? Math.min(1, pe / 900) ** 0.7 : 0;
+    const sizeK = this.death.size / 100;
+    const cloudF = 700 * 2 ** ((1 - sizeK) * 3.2) * (this.death.mode === 'explosion' ? 1.3 : 1);
+    this._glide(this.cloud.gain.gain, cloudK * 0.16, 0.12);
+    this._glide(this.cloud.filter.frequency, cloudF, 0.3);
+    this._glide(this.cloud.pan.pan, particles.x * 0.85, 0.15);
+
+    // compuerta: hay sonido solo si hay forma o partículas; entra y sale con fundidos
+    const open = Math.max(mass > 0.05 ? 1 - Math.exp(-mass / 6) : 0, pe > 1 ? 1 - Math.exp(-pe / 120) : 0);
+    this._glide(this.gate.gain, open, open > this._lastGate ? 0.3 : 0.6);
+    this._lastGate = open;
+    this._glide(this.rumbleGain.gain, Math.min(1, mass / 260) * 0.5, 0.6);
+    // el carácter de cada estilo también sigue a su geometría
+    this._glide(this.infladoLp.frequency, 900 + 2400 * p, 0.5);  // más forma, más abierto
+    this._glide(this.combFb.gain, 0.55 + 0.33 * p, 0.5);        // más cristal, más resonancia
+    this._glide(this.crackle.playbackRate, 0.35 + 1.4 * Math.min(1, branches / 1500), 0.5); // más ramas, más crepitar
+
+    // LFO del giro: la velocidad de cada eje es la frecuencia; quieto, sin modulación
+    const [sx, sy, sz] = speeds;
+    const lfoSet = (osc, depth, speed, maxRate, maxDepth) => {
+      const k = Math.abs(speed) / MAX_ROT;
+      this._glide(osc.frequency, Math.max(0.005, k * maxRate), 0.3);
+      this._glide(depth.gain, Math.sign(speed || 1) * Math.min(1, k * 8) * maxDepth, 0.4);
+    };
+    lfoSet(this.lfoX, this.lfoXDepth, sx, 2.2, 1500);  // centésimas: ±1.25 octavas
+    lfoSet(this.lfoY, this.lfoYDepth, sy, 1.6, 0.75);  // paneo
+    lfoSet(this.lfoZ, this.lfoZDepth, sz, 5, 28);      // vibrato
+
+    // Leslie: los rotores aceleran y frenan con inercia
+    this._rotorStep(this.horn, dt, 0.7);
+    this._rotorStep(this.drum, dt, 2.2);
+
+    // nivel de salida (la forma respira con el sonido)
+    this.analyser.getFloatTimeDomainData(this._buf);
+    let sum = 0;
+    for (let i = 0; i < this._buf.length; i++) sum += this._buf[i] * this._buf[i];
+    const rms = Math.sqrt(sum / this._buf.length);
+    this.level += (Math.min(1, rms * 3.5) - this.level) * Math.min(1, dt * 8);
+  }
+
+  // ───────────────────────────── interno
+
+  _glide(param, value, tau) {
+    const last = this._last.get(param);
+    if (last !== undefined && Math.abs(last - value) < 1e-4 * (1 + Math.abs(value))) return;
+    this._last.set(param, value);
+    param.setTargetAtTime(value, this.ctx.currentTime, tau);
+  }
+
+  _bandFreq(i) {
+    return this.f0 * FACE_HARM[i] * (ROLE_MUL[this._faceRole[i]] || 1);
+  }
+
+  _updateNotes() {
+    const hue = ((this.form.look.hue % 360) + 360) % 360;
+    const idx = Math.min(9, Math.floor(hue / 36));
+    const semis = PENTA[idx % 5] + 12 * Math.floor(idx / 5);
+    this.f0 = 55 * 2 ** (semis / 12);
+    this.faceNotes = FACE_HARM.map((_, i) => noteName(this._bandFreq(i)));
+  }
+
+  _applyAll() {
+    this._applyForm();
+    this._applyBrush();
+    this._applyLights();
+    this._applyDeath();
+  }
+
+  // remolino: vibrato (retardo modulado) y giro en el estéreo de todo el polvo
+  _applyDeath() {
+    const s = this.death.swirl / 100;
+    this._glide(this.swirlVib.frequency, 1.5 + s * 6.5, 0.2);
+    this._glide(this.swirlVibDepth.gain, s * 0.0016, 0.2);
+    this._glide(this.swirlSpin.frequency, 0.15 + s * 1.2, 0.2);
+    this._glide(this.swirlSpinDepth.gain, s * 0.85, 0.2);
+  }
+
+  _applyForm() {
+    const { style, detail, look } = this.form;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    // estilo: fundido entre los tres caminos
+    this._glide(this.gInflado.gain, style === 'inflado' ? 1 : 0, 0.2);
+    this._glide(this.gCristal.gain, style === 'cristal' ? 1.6 : 0, 0.2);
+    this._glide(this.gCoral.gain, style === 'coral' ? 0.6 : 0, 0.2);
+    // tono: nota base del oscilador y del peine
+    for (const o of this.oscs) this._glide(o.frequency, this.f0, 0.15);
+    this._glide(this.sub.frequency, this.f0 / 2, 0.15);
+    this._glide(this.comb.delayTime, 1 / (this.f0 * 4), 0.05);
+    // detalle: al máximo, limpio; al bajar, oscilador + bitcrusher
+    const k = (7 - detail) / 7; // 0 limpio … 1 lo más crudo
+    this._glide(this.oscGain.gain, k > 0 ? 0.025 + k * 0.05 : 0, 0.2);
+    if (this.crusher) {
+      const p = this.crusher.parameters;
+      p.get('bits').setTargetAtTime(k > 0 ? 14 - k * 11 : 16, t, 0.05);
+      p.get('down').setTargetAtTime(1 + Math.pow(k, 1.6) * 28, t, 0.05);
+      p.get('mix').setTargetAtTime(k > 0 ? 0.45 + k * 0.55 : 0, t, 0.08);
+    }
+    // saturación: drive
+    if (this._lastSat === undefined || Math.abs(this._lastSat - look.sat) > 0.02) {
+      this._lastSat = look.sat;
+      // tanh con pre-ganancia; la compensación deja subir el nivel solo un poco
+      const G = 1 + look.sat * 14;
+      const bias = look.sat * 0.15; // algo de asimetría: armónicos pares
+      const makeup = 1 / Math.pow(G, 0.85);
+      const curve = new Float32Array(2048);
+      for (let i = 0; i < curve.length; i++) {
+        const x = (i / (curve.length - 1)) * 2 - 1;
+        curve[i] = (Math.tanh(G * x + bias) - Math.tanh(bias)) * makeup;
+      }
+      this.drive.curve = curve;
+    }
+    // opacidad: cuanto más transparente, más reverb
+    const wet = 0.18 + (1 - look.opacity) * 0.8;
+    this._glide(this.wet.gain, wet, 0.15);
+    this._glide(this.dry.gain, 1 - wet * 0.45, 0.15);
+  }
+
+  _applyBrush() {
+    // trazo fino: paso alto alto (sonido delgado); grueso: con cuerpo
+    const k = clamp01((this.brushPx - 4) / 36);
+    this._glide(this.hp.frequency, 650 * Math.pow(30 / 650, k), 0.15);
+  }
+
+  _applyLights() {
+    const L = this.lights;
+    if (!L) return;
+    const apply = (rotor, st, isHorn) => {
+      // órbita: velocidad del rotor (Leslie lento ~0.8 Hz, rápido ~7 Hz)
+      const o = st.orbit ?? 0;
+      rotor.target = (isHorn ? 6.8 : 5.8) * Math.pow(Math.abs(o) / 100, 1.2) * Math.sign(o || 1);
+      // posición: paneo (horizontal) y brillo (vertical)
+      const az = (st.az * Math.PI) / 180;
+      this._glide(rotor.pan.pan, Math.sin(az) * 0.85, 0.08);
+      this._glide(rotor.shelf.gain, (st.el / 90) * 9, 0.1);
+      // color: formante; saturación del color, cuánto se marca
+      const f = 220 * 2 ** ((st.hue / 360) * 4.4) * (isHorn ? 1 : 0.35);
+      this._glide(rotor.tone.frequency, f, 0.1);
+      this._glide(rotor.tone.gain, st.sat * 10, 0.1);
+      // intensidad: nivel (una luz apagada no silencia: apaga)
+      const front = 0.8 + 0.2 * Math.cos(az);
+      this._glide(rotor.level.gain, (0.25 + 0.85 * (st.intensity / 100)) * front, 0.1);
+    };
+    apply(this.horn, L[0], true);
+    apply(this.drum, L[1], false);
+  }
+
+  _rotorStep(rotor, dt, inertia) {
+    const target = rotor.target ?? 0;
+    rotor.rate += (target - rotor.rate) * Math.min(1, dt / inertia);
+    const r = Math.abs(rotor.rate);
+    this._glide(rotor.osc.frequency, r, 0.05);
+    const k = Math.min(1, r / 0.6) * Math.sign(rotor.rate || 1);
+    this._glide(rotor.amL.gain, rotor.amDepth * k, 0.1);
+    this._glide(rotor.amR.gain, -rotor.amDepth * k, 0.1);
+    this._glide(rotor.dop.gain, rotor.dopDepth * Math.abs(k), 0.1);
+  }
+
+  // reverb: la cola dura según la vida (de ~1.2 s a ~11 s); cambia con un fundido
+  _setVerb(first = false) {
+    const ctx = this.ctx;
+    const k = Math.log(this.life / 1000) / Math.log(300);
+    const seconds = 1.2 + 9.8 * clamp01(k);
+    if (this._verbSeconds && Math.abs(this._verbSeconds - seconds) < 0.15) return;
+    this._verbSeconds = seconds;
+    const sr = ctx.sampleRate;
+    const len = Math.floor(sr * Math.min(12, seconds * 1.1));
+    const pre = Math.floor(sr * 0.02);
+    const buf = ctx.createBuffer(2, len, sr);
+    for (let c = 0; c < 2; c++) {
+      const d = buf.getChannelData(c);
+      let lp = 0;
+      for (let i = pre; i < len; i++) {
+        const t = (i - pre) / sr;
+        // la cola se oscurece con el tiempo
+        const a = 0.6 * Math.exp(-t / (seconds * 0.5)) + 0.04;
+        lp += a * (Math.random() * 2 - 1 - lp);
+        d[i] = lp * Math.exp((-6.9 * t) / seconds);
+      }
+    }
+    const next = first ? 0 : 1 - this.verbActive;
+    const now = ctx.currentTime;
+    this.verbs[next].conv.buffer = buf;
+    this.verbs[next].gain.gain.setTargetAtTime(1, now, first ? 0.01 : 0.3);
+    if (!first) this.verbs[this.verbActive].gain.gain.setTargetAtTime(0, now, 0.3);
+    this.verbActive = next;
+  }
+}

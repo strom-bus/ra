@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>RA — pirámide</title>
+  </head>
+  <body>
+    <div class="app">
+      <main class="stage" id="stage">
+        <canvas id="stage-canvas" aria-label="Pirámide para dibujar"></canvas>
+        <header class="brand enter" style="--i: 0">
+          <span class="brand-name">RA</span>
+          <span class="brand-sub">pirámide · forma · sonido</span>
+        </header>
+        <p class="hint enter" style="--i: 6">
+          arrastra sobre una cara para dibujar <span class="sep">/</span> arrastra en el vacío para girar
+        </p>
+        <span class="colophon enter" style="--i: 7"><a href="https://linktr.ee/_COLMENA" target="_blank" rel="noreferrer">COLMENA</a> / <a href="https://github.com/strom-bus" target="_blank" rel="noreferrer">STROMBUS</a></span>
+      </main>
+
+      <aside class="side">
+        <section class="panel enter" style="--i: 1">
+          <div class="panel-head">
+            <span class="label">forma</span>
+            <button class="text-btn" id="popout" type="button">abrir en ventana</button>
+          </div>
+          <div class="form-view is-empty" id="form-view">
+            <canvas id="form-canvas" aria-label="Forma generada"></canvas>
+            <p class="empty-note">la forma aparecerá aquí</p>
+          </div>
+          <div class="stats">
+            <span class="label">granos <b id="stat-points">0</b></span>
+            <span class="label">polígonos <b id="stat-tris">0</b></span>
+            <span class="label">caras <b id="stat-faces">0/4</b></span>
+          </div>
+        </section>
+
+        <section class="panel enter" style="--i: 2">
+          <div class="panel-head">
+            <span class="label">caras</span>
+            <button class="text-btn" id="sound-toggle" type="button" aria-pressed="true">sonido: encendido</button>
+          </div>
+          <ol class="faces" id="faces"></ol>
+          <label class="control">
+            <span class="label">volumen</span>
+            <input type="range" id="volume" min="0" max="100" step="1" value="60" />
+            <output class="value" id="volume-out">60</output>
+          </label>
+        </section>
+
+        <section class="panel controls enter" style="--i: 3">
+          <div class="tabs" id="tabs" role="tablist" aria-label="Controles" data-value="forma">
+            <button type="button" role="tab" id="tab-forma" aria-selected="true" aria-controls="panel-forma" tabindex="0" data-tab="forma">forma</button>
+            <button type="button" role="tab" id="tab-giro" aria-selected="false" aria-controls="panel-giro" tabindex="-1" data-tab="giro">giro</button>
+            <button type="button" role="tab" id="tab-luz-a" aria-selected="false" aria-controls="panel-luz-a" tabindex="-1" data-tab="luz-a">luz a</button>
+            <button type="button" role="tab" id="tab-luz-b" aria-selected="false" aria-controls="panel-luz-b" tabindex="-1" data-tab="luz-b">luz b</button>
+            <button type="button" role="tab" id="tab-vida" aria-selected="false" aria-controls="panel-vida" tabindex="-1" data-tab="vida">vida</button>
+            <span class="tabs-thumb" aria-hidden="true"></span>
+          </div>
+
+          <div class="tab-panels">
+            <div class="tab-panel is-active" role="tabpanel" id="panel-forma" aria-labelledby="tab-forma">
+              <div class="control">
+                <span class="label" id="style-label">estilo</span>
+                <div class="segmented" id="style" role="radiogroup" aria-labelledby="style-label" data-value="inflado">
+                  <span class="segmented-thumb" aria-hidden="true"></span>
+                  <button type="button" role="radio" aria-checked="true" tabindex="0" data-style="inflado">inflado</button>
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-style="cristal">cristal</button>
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-style="coral">coral</button>
+                </div>
+              </div>
+              <label class="control">
+                <span class="label">detalle</span>
+                <input type="range" id="detail" min="0" max="7" step="1" value="7" />
+                <output class="value" id="detail-out">8</output>
+              </label>
+              <label class="control">
+                <span class="label">tono</span>
+                <input type="range" id="hue" min="0" max="360" step="1" value="200" />
+                <output class="value"><span class="swatch" id="hue-swatch"></span></output>
+              </label>
+              <label class="control">
+                <span class="label">saturación</span>
+                <input type="range" id="sat" min="0" max="100" step="1" value="0" />
+                <output class="value" id="sat-out">0</output>
+              </label>
+              <label class="control">
+                <span class="label">opacidad</span>
+                <input type="range" id="opacity" min="10" max="100" step="1" value="100" />
+                <output class="value" id="opacity-out">100</output>
+              </label>
+            </div>
+
+            <div class="tab-panel" role="tabpanel" id="panel-giro" aria-labelledby="tab-giro">
+              <label class="control">
+                <span class="label">eje x</span>
+                <input type="range" id="rot-x" min="-100" max="100" step="1" value="17" />
+                <output class="value" id="rot-x-out">17</output>
+              </label>
+              <label class="control">
+                <span class="label">eje y</span>
+                <input type="range" id="rot-y" min="-100" max="100" step="1" value="27" />
+                <output class="value" id="rot-y-out">27</output>
+              </label>
+              <label class="control">
+                <span class="label">eje z</span>
+                <input type="range" id="rot-z" min="-100" max="100" step="1" value="8" />
+                <output class="value" id="rot-z-out">8</output>
+              </label>
+              <p class="note label dim">velocidad y sentido de cada giro. se comparte con la vista de la forma.</p>
+            </div>
+
+            <div class="tab-panel" role="tabpanel" id="panel-luz-a" aria-labelledby="tab-luz-a">
+              <label class="control">
+                <span class="label">tono</span>
+                <input type="range" id="light0-hue" min="0" max="360" step="1" value="40" />
+                <output class="value"><span class="swatch" id="light0-hue-swatch"></span></output>
+              </label>
+              <label class="control">
+                <span class="label">saturación</span>
+                <input type="range" id="light0-sat" min="0" max="100" step="1" value="0" />
+                <output class="value" id="light0-sat-out">0</output>
+              </label>
+              <label class="control">
+                <span class="label">intensidad</span>
+                <input type="range" id="light0-int" min="0" max="100" step="1" value="65" />
+                <output class="value" id="light0-int-out">65</output>
+              </label>
+              <label class="control">
+                <span class="label">horizontal</span>
+                <input type="range" id="light0-az" min="-180" max="180" step="any" value="35" />
+                <output class="value" id="light0-az-out">35°</output>
+              </label>
+              <label class="control">
+                <span class="label">vertical</span>
+                <input type="range" id="light0-el" min="-90" max="90" step="any" value="35" />
+                <output class="value" id="light0-el-out">35°</output>
+              </label>
+              <div class="rule" aria-hidden="true"></div>
+              <label class="control">
+                <span class="label">órbita</span>
+                <input type="range" id="light0-orbit" min="-100" max="100" step="1" value="20" />
+                <output class="value" id="light0-orbit-out">20</output>
+              </label>
+              <label class="control">
+                <span class="label">arco</span>
+                <input type="range" id="light0-arc" min="-100" max="100" step="1" value="0" />
+                <output class="value" id="light0-arc-out">0</output>
+              </label>
+            </div>
+
+            <div class="tab-panel" role="tabpanel" id="panel-luz-b" aria-labelledby="tab-luz-b">
+              <label class="control">
+                <span class="label">tono</span>
+                <input type="range" id="light1-hue" min="0" max="360" step="1" value="210" />
+                <output class="value"><span class="swatch" id="light1-hue-swatch"></span></output>
+              </label>
+              <label class="control">
+                <span class="label">saturación</span>
+                <input type="range" id="light1-sat" min="0" max="100" step="1" value="0" />
+                <output class="value" id="light1-sat-out">0</output>
+              </label>
+              <label class="control">
+                <span class="label">intensidad</span>
+                <input type="range" id="light1-int" min="0" max="100" step="1" value="30" />
+                <output class="value" id="light1-int-out">30</output>
+              </label>
+              <label class="control">
+                <span class="label">horizontal</span>
+                <input type="range" id="light1-az" min="-180" max="180" step="any" value="-55" />
+                <output class="value" id="light1-az-out">-55°</output>
+              </label>
+              <label class="control">
+                <span class="label">vertical</span>
+                <input type="range" id="light1-el" min="-90" max="90" step="any" value="8" />
+                <output class="value" id="light1-el-out">8°</output>
+              </label>
+              <div class="rule" aria-hidden="true"></div>
+              <label class="control">
+                <span class="label">órbita</span>
+                <input type="range" id="light1-orbit" min="-100" max="100" step="1" value="20" />
+                <output class="value" id="light1-orbit-out">20</output>
+              </label>
+              <label class="control">
+                <span class="label">arco</span>
+                <input type="range" id="light1-arc" min="-100" max="100" step="1" value="25" />
+                <output class="value" id="light1-arc-out">25</output>
+              </label>
+            </div>
+
+            <div class="tab-panel" role="tabpanel" id="panel-vida" aria-labelledby="tab-vida">
+              <label class="control control-wide">
+                <span class="label">vida</span>
+                <input type="range" id="life" min="0" max="1000" step="1" value="596" />
+                <output class="value" id="life-out">30 s</output>
+              </label>
+              <div class="control">
+                <span class="label" id="death-mode-label">final</span>
+                <div class="segmented" id="death-mode" role="radiogroup" aria-labelledby="death-mode-label" data-value="deriva">
+                  <span class="segmented-thumb" aria-hidden="true"></span>
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-mode="implosion">implosión</button>
+                  <button type="button" role="radio" aria-checked="true" tabindex="0" data-mode="deriva">deriva</button>
+                  <button type="button" role="radio" aria-checked="false" tabindex="-1" data-mode="explosion">explosión</button>
+                </div>
+              </div>
+              <div class="rule" aria-hidden="true"></div>
+              <label class="control">
+                <span class="label">trozos</span>
+                <input type="range" id="death-chunk" min="0" max="100" step="1" value="44" />
+                <output class="value" id="death-chunk-out">44</output>
+              </label>
+              <label class="control">
+                <span class="label">partículas</span>
+                <input type="range" id="death-size" min="0" max="100" step="1" value="50" />
+                <output class="value" id="death-size-out">50</output>
+              </label>
+              <label class="control">
+                <span class="label">desprende</span>
+                <input type="range" id="death-detach" min="0" max="100" step="1" value="50" />
+                <output class="value" id="death-detach-out">50</output>
+              </label>
+              <label class="control">
+                <span class="label">vuelo</span>
+                <input type="range" id="death-flight" min="0" max="100" step="1" value="50" />
+                <output class="value" id="death-flight-out">50</output>
+              </label>
+              <label class="control">
+                <span class="label">remolino</span>
+                <input type="range" id="death-swirl" min="0" max="100" step="1" value="25" />
+                <output class="value" id="death-swirl-out">25</output>
+              </label>
+            </div>
+          </div>
+
+          <div class="rule" aria-hidden="true"></div>
+          <label class="control">
+            <span class="label">trazo</span>
+            <input type="range" id="brush" min="4" max="40" step="1" value="14" />
+            <output class="value" id="brush-out">14</output>
+          </label>
+          <div class="buttons">
+            <button class="btn" id="pause" type="button">pausar</button>
+            <button class="btn" id="undo" type="button">deshacer</button>
+            <button class="btn hold" id="clear" type="button" aria-label="Mantener pulsado para borrar todo">
+              <span class="hold-text">mantener para borrar</span>
+              <span class="hold-fill" aria-hidden="true">mantener para borrar</span>
+            </button>
+          </div>
+          <p class="keys label dim">cmd/ctrl + z deshacer <span class="sep">/</span> espacio pausa <span class="sep">/</span> s · w capas de la forma</p>
+        </section>
+      </aside>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

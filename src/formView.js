@@ -1,0 +1,183 @@
+import * as THREE from 'three';
+import { createViewMaterials } from './form.js';
+import { GUIDE_RADIUS, LightGuides, LightRig } from './lights.js';
+import { Dust } from './dust.js';
+import { createPyramidFrame } from './pyramid.js';
+import { damp } from './motion.js';
+
+const GUIDES_S = 0.45; // transición de las guías (s)
+const INK_S = 0.3;     // aparición de los trazos (s)
+const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+// Vista solo-forma: la misma forma que crece dentro de la pirámide, sin la pirámide.
+// Capas (teclas S y W): 0 solo la forma · 1 también la pirámide, los arcos de las luces
+// y las luces (el encuadre pasa de la forma a la pirámide entera) · 2 también los trazos.
+// El giro es compartido: la orientación viene de fuera (la de la pirámide), y al
+// arrastrar aquí se gira lo mismo que en la pantalla de control.
+// Se encuadra sola: sigue el centro y el tamaño de la forma con amortiguación.
+
+export class FormView {
+  // inkTextures: los lienzos de las cuatro caras (para la capa de los trazos)
+  constructor({ container, canvas, field, getOrientation, onDrag, inkTextures = null }) {
+    this.container = container;
+    this.canvas = canvas;
+    this.field = field;
+    this.getOrientation = getOrientation;
+    this.onDrag = onDrag || {};
+
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setClearColor(0x000000, 1);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(30, 1, 0.01, 50);
+    this.camera.position.set(0, 0, 3);
+    this.rig = new LightRig(this.scene, this.renderer);
+
+    this.materials = createViewMaterials(this.rig.envMap);
+    this.material = this.materials.blob;
+    this.pivot = new THREE.Group();
+    // la forma llega en coordenadas de la pirámide; este nodo la recentra
+    this.mesh = new THREE.Group();
+    this.mesh.add(field.createView(this.materials));
+    this.pivot.add(this.mesh);
+    this.scene.add(this.pivot);
+
+    // guías: la pirámide gira con la forma; los arcos de las luces no giran
+    this.frame = createPyramidFrame(inkTextures);
+    this.mesh.add(this.frame.group);
+    this.guides = new LightGuides();
+    this.guides.setVisibility(0);
+    this.guides.group.visible = false;
+    this.scene.add(this.guides.group);
+    this.level = 0;
+    this.guidesOn = false;
+    this.guidesT = 0; // avance lineal de la transición (0 ocultas … 1 visibles)
+    this.inkT = 0;
+
+    // polvo de lo que se desprende (en el mundo: no gira con la forma)
+    this.dust = new Dust({ size: 2.2 });
+    this.scene.add(this.dust.points);
+    this._dustColor = new THREE.Color();
+
+    this.formCenter = new THREE.Vector3(); // encuadre de la forma sola
+    this.formDistance = 3;
+    this.center = new THREE.Vector3();     // encuadre final (forma o pirámide)
+    this.distance = 3;
+
+    this._bindPointer();
+    this._ro = new ResizeObserver(() => this.resize());
+    this._ro.observe(container);
+    this.resize();
+  }
+
+  resize() {
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.dust.setPixelRatio(this.renderer.getPixelRatio());
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  setLights(states) {
+    this.rig.apply(states);
+    this.guides.apply(states);
+  }
+
+  // capa 0, 1 o 2 (ver arriba)
+  setLevel(level) {
+    this.level = level;
+    this.guidesOn = level >= 1;
+    this.container.classList.toggle('has-guides', this.guidesOn);
+  }
+
+  // distancia de cámara para que entre una esfera de ese radio
+  _fit(radius) {
+    const fov = THREE.MathUtils.degToRad(this.camera.fov / 2);
+    const fitH = radius / Math.sin(fov);
+    const fitW = radius / Math.sin(Math.atan(Math.tan(fov) * this.camera.aspect));
+    return Math.max(fitH, fitW) * 1.12;
+  }
+
+  _bindPointer() {
+    const el = this.canvas;
+    el.style.touchAction = 'none';
+    el.style.cursor = 'grab';
+    let last = null;
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      last = { x: e.clientX, y: e.clientY };
+      el.setPointerCapture(e.pointerId);
+      el.style.cursor = 'grabbing';
+      this.onDrag.start?.();
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!last) return;
+      this.onDrag.move?.(e.clientX - last.x, e.clientY - last.y);
+      last = { x: e.clientX, y: e.clientY };
+    });
+    const end = (e) => {
+      if (!last) return;
+      last = null;
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+      el.style.cursor = 'grab';
+      this.onDrag.end?.();
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+
+  update(dt, t) {
+    const q = this.getOrientation?.();
+    if (q) this.pivot.quaternion.copy(q);
+
+    // encuadre de la forma, amortiguado
+    const b = this.field.bounds;
+    if (!b.empty) {
+      const target = b.center;
+      this.formCenter.x = damp(this.formCenter.x, target.x, 3, dt);
+      this.formCenter.y = damp(this.formCenter.y, target.y, 3, dt);
+      this.formCenter.z = damp(this.formCenter.z, target.z, 3, dt);
+      this.formDistance = damp(this.formDistance, this._fit(Math.max(b.radius, 0.12)), 2.4, dt);
+    }
+
+    // guías: el encuadre se desliza de la forma a la pirámide (y vuelve)
+    const step = Math.max(0, dt) / GUIDES_S;
+    this.guidesT = this.guidesOn ? Math.min(1, this.guidesT + step) : Math.max(0, this.guidesT - step);
+    const g = easeInOut(this.guidesT);
+    this.center.copy(this.formCenter).multiplyScalar(1 - g); // el centro de la pirámide es el origen
+    this.distance = this.formDistance + (this._fit(GUIDE_RADIUS * 1.06) - this.formDistance) * g;
+    this.frame.setOpacity(g);
+    const inkStep = Math.max(0, dt) / INK_S;
+    this.inkT = this.level >= 2 ? Math.min(1, this.inkT + inkStep) : Math.max(0, this.inkT - inkStep);
+    this.frame.setInkOpacity(this.inkT * (2 - this.inkT)); // ease-out
+    if (Math.abs(this.guides.visibility - g) > 1e-4) this.guides.setVisibility(g);
+    this.guides.group.visible = g > 0.001;
+
+    this.mesh.position.copy(this.center).negate(); // el pivote gira alrededor del centro de la forma
+    // los arcos de las luces rodean el centro de la pirámide, esté donde esté en pantalla
+    this.guides.group.position.copy(this.mesh.position).applyQuaternion(this.pivot.quaternion);
+    this.camera.position.set(0, 0, this.distance);
+    this.camera.lookAt(0, 0, 0);
+
+    this.material.userData.uniforms.uTime.value = t;
+
+    // polvo de lo que se desprendió en este cuadro
+    const now = t * 1000;
+    if (this.field.dustFrame.pts.length) {
+      const { hue, sat } = this.field.look;
+      this._dustColor.setHSL((((hue % 360) + 360) % 360) / 360, sat, 0.92 - 0.3 * sat);
+      this.pivot.updateMatrixWorld(true);
+      const halfView = this.distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+      this.dust.emit(this.field, this.mesh.matrixWorld, { now, dist: halfView * 2.3, color: this._dustColor });
+    }
+    this.dust.update(now, this.distance, this.field.death);
+  }
+
+  render() {
+    this.rig.prepare();
+    this.renderer.render(this.scene, this.camera);
+  }
+}
