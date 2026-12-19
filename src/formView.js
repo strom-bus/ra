@@ -7,11 +7,11 @@ import { damp } from './motion.js';
 
 const GUIDES_S = 0.45; // transición de las guías (s)
 const INK_S = 0.3;     // aparición de los trazos (s)
-const ZOOM = 1.2;      // cuánto se acerca a la forma con el trazo violento
-// sacudón: el trazo rápido empuja la forma, poco, hacia donde va. Resortes con amortiguación
+const ZOOM = 1.08;     // cuánto se acerca a la forma con el trazo violento (sutil)
+// sacudón: el trazo rápido empuja la forma, sutil, hacia donde va. Resortes con amortiguación
 // crítica: arranca quieta, acelera, frena y llega sin rebotar (y vuelve igual)
-const KICK_ROT = 0.2;    // giro máximo (rad, ~11°)
-const KICK_SHIFT = 0.07; // desplazamiento máximo (fracción de media pantalla)
+const KICK_ROT = 0.08;   // giro máximo (rad, ~4.5°)
+const KICK_SHIFT = 0.03; // desplazamiento máximo (fracción de media pantalla)
 const ROT_SPRING = { k: 49, c: 14 };   // ω 7: a la mitad en ~0.24 s
 const SHIFT_SPRING = { k: 25, c: 10 }; // ω 5: más suelto
 const ZOOM_IN = { k: 30, c: 11 };      // el zoom también acelera al entrar
