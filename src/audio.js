@@ -7,8 +7,13 @@
 //   caras I–IV      una banda resonante del ruido por cara, afinadas en quintas y octavas.
 //                   Suena según su tinta y cuánto mira hacia ti; "arriba" sube una
 //                   octava y "abajo" baja una (al girar, el acorde cambia)
-//   trazo (dibujar) un soplo filtrado que sigue la velocidad del trazo
+//   trazo (dibujar) violento: ruido con su propia cadena cruda (saturación fuerte, y el
+//                   bitcrusher del detalle). La velocidad lo es todo: lento, casi nada;
+//                   rápido, un rugido brillante que sube de golpe; quieto, se corta.
+//                   Cada quiebre brusco del trazo es un latigazo de ruido. No pasa por la
+//                   compuerta: el trazo se ve desde el primer punto y suena desde ahí
 //   trazo (grosor)  filtro paso alto: trazo fino, sonido delgado; grueso, con cuerpo
+//                   (en el trazo mismo: más grueso, banda más ancha)
 //   tono            la nota base (escala pentatónica)
 //   saturación      resonancia de las bandas (de soplo a tono) + saturación (drive)
 //   opacidad        reverb: cuanto más transparente, más mojado
@@ -33,7 +38,8 @@
 //     remolino      vibrato y giro en el estéreo de todo el polvo
 //   masa            cuanto más grande la forma, más retumbe grave
 //
-//   compuerta       al final de todo: solo hay sonido si hay forma o partículas a la vista.
+//   compuerta       al final de todo: solo hay sonido si hay forma o partículas a la vista
+//                   (el trazo mientras se dibuja va aparte).
 //                   Se abre con un fundido al aparecer forma y se cierra con otro cuando
 //                   se apaga la última partícula (también corta la cola de la reverb)
 //   nube            el polvo que vuela suena mientras se ve: su nivel sigue a las
@@ -118,7 +124,9 @@ export class SoundEngine {
     this.faceNotes = ['—', '—', '—', '—'];
     this.faceLevels = [0, 0, 0, 0];
     this._faceRole = ['lado', 'lado', 'lado', 'lado'];
-    this._stroke = { active: false, face: 0, speed: 0, u: 0.5, pressure: 0.5, width: 14 };
+    this._stroke = { active: false, face: 0, speed: 0, u: 0.5, pressure: 0.5, width: 14, t: 0, anchor: null, dir: null };
+    this._lastBrush = 0;
+    this._lastCrack = 0;
     this._grainBudget = 0;
     this._last = new Map();
     this._updateNotes();
@@ -145,8 +153,10 @@ export class SoundEngine {
       const url = URL.createObjectURL(new Blob([CRUSHER_SRC], { type: 'application/javascript' }));
       await ctx.audioWorklet.addModule(url);
       crusher = new AudioWorkletNode(ctx, 'ra-crusher', { outputChannelCount: [2] });
+      this.brushCrush = new AudioWorkletNode(ctx, 'ra-crusher', { outputChannelCount: [2] });
     } catch {
       crusher = null; // sin worklet: sin bitcrusher
+      this.brushCrush = null;
     }
 
     const g = (v = 1) => {
@@ -200,9 +210,20 @@ export class SoundEngine {
       return { filter, gain };
     });
 
-    // soplo del trazo
+    // trazo: banda de ruido → envolvente de velocidad → (latigazos) → saturación → crusher
+    // (se conecta a la salida más abajo, después de la compuerta)
     this.brush = { filter: bq('bandpass', 800, 3), gain: g(0), pan: ctx.createStereoPanner() };
-    noise.connect(this.brush.filter).connect(this.brush.gain).connect(this.brush.pan).connect(preMix);
+    this.brushSum = g(1);
+    this.brushDrive = g(1); // pre-ganancia de la saturación: sube con la velocidad
+    this.brushShaper = ctx.createWaveShaper();
+    this.brushShaper.oversample = '4x';
+    {
+      const curve = new Float32Array(4096);
+      const k = Math.tanh(2.5);
+      for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh(2.5 * ((i / (curve.length - 1)) * 2 - 1)) / k;
+      this.brushShaper.curve = curve;
+    }
+    noise.connect(this.brush.filter).connect(this.brush.gain).connect(this.brushSum);
 
     // retumbe de la masa
     this.rumble = bq('lowpass', 95, 0.9);
@@ -371,6 +392,14 @@ export class SoundEngine {
     this.gate = g(0);
     this.master.connect(this.gate).connect(trim).connect(limiter).connect(this.analyser).connect(ctx.destination);
 
+    // el trazo entra después de la compuerta (con su propio volumen); su reverb sí pasa
+    // por ella: el espacio aparece cuando hay forma
+    this.brushVol = g(0);
+    let brushChain = this.brushSum.connect(this.brushDrive).connect(this.brushShaper);
+    if (this.brushCrush) brushChain = brushChain.connect(this.brushCrush);
+    brushChain.connect(g(0.5)).connect(this.brush.pan).connect(this.brushVol).connect(trim);
+    this.brush.pan.connect(g(0.3)).connect(this.wet);
+
     // ── LFO del giro
     this.lfoX = lfo();
     this.lfoXDepth = g(0);
@@ -388,6 +417,7 @@ export class SoundEngine {
     this._applyAll();
     this._setVerb(true);
     this._glide(this.master.gain, this.enabled ? this.volume : 0, 1.2); // entra despacio
+    this._glide(this.brushVol.gain, this.enabled ? this.volume : 0, 0.05);
   }
 
   // ───────────────────────────── controles
@@ -397,11 +427,15 @@ export class SoundEngine {
     if (!this.ready) return;
     if (on && this.ctx.state === 'suspended') this.ctx.resume();
     this._glide(this.master.gain, on ? this.volume : 0, 0.25);
+    this._glide(this.brushVol.gain, on ? this.volume : 0, 0.05);
   }
 
   setVolume(v) {
     this.volume = v;
-    if (this.ready && this.enabled) this._glide(this.master.gain, v, 0.08);
+    if (this.ready && this.enabled) {
+      this._glide(this.master.gain, v, 0.08);
+      this._glide(this.brushVol.gain, v, 0.08);
+    }
   }
 
   setForm({ style, detail, look }) {
@@ -436,17 +470,70 @@ export class SoundEngine {
 
   // ── trazo
   strokeStart(face) {
-    this._stroke.active = true;
-    this._stroke.face = face;
+    const s = this._stroke;
+    s.active = true;
+    s.face = face;
+    s.speed = 0;
+    s.anchor = null;
+    s.dir = null;
   }
 
   strokePoint(face, p) {
     const s = this._stroke;
+    if (face !== s.face) s.anchor = null;
     s.face = face;
     s.speed = p.speed;
     s.u = p.u;
     s.pressure = p.pressure ?? 0.5;
     s.width = p.width;
+    s.t = this.ctx ? this.ctx.currentTime : 0;
+    this._turn(p.u, p.v ?? 0.5);
+  }
+
+  // Quiebres del trazo: un giro brusco suena como un latigazo de ruido, más fuerte cuanto
+  // más cerrado el ángulo y más rápido el trazo.
+  _turn(u, v) {
+    const s = this._stroke;
+    if (!s.anchor) {
+      s.anchor = [u, v];
+      s.dir = null;
+      return;
+    }
+    const dx = u - s.anchor[0];
+    const dy = v - s.anchor[1];
+    const d = Math.hypot(dx, dy);
+    if (d < 0.025) return;
+    const dir = [dx / d, dy / d];
+    s.anchor = [u, v];
+    if (s.dir) {
+      const angle = Math.acos(Math.max(-1, Math.min(1, dir[0] * s.dir[0] + dir[1] * s.dir[1])));
+      const sharp = clamp01((angle - 1.0) / 1.6); // desde ~57°; vuelta atrás, el máximo
+      const sp = clamp01(s.speed / 1.2);
+      if (sharp > 0 && sp > 0.15) this._crack(sharp * (0.4 + 0.6 * sp));
+    }
+    s.dir = dir;
+  }
+
+  _crack(k) {
+    if (!this.ready || !this.enabled) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    if (now - this._lastCrack < 0.04) return;
+    this._lastCrack = now;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = Math.min(9000, this._bandFreq(this._stroke.face) * (3 + 4 * k));
+    f.Q.value = 0.8;
+    const G = ctx.createGain();
+    const dur = 0.025 + 0.05 * k;
+    G.gain.setValueAtTime(0, now);
+    G.gain.linearRampToValueAtTime(0.5 + 1.3 * k, now + 0.0015);
+    G.gain.setTargetAtTime(0, now + 0.003, dur * 0.35);
+    src.connect(f).connect(G).connect(this.brushSum);
+    src.onended = () => G.disconnect();
+    src.start(now, Math.random() * 3.5, dur * 2 + 0.05);
   }
 
   strokeEnd() {
@@ -590,14 +677,24 @@ export class SoundEngine {
       this._glide(b.filter.frequency, this._bandFreq(i), 0.25);
     });
 
-    // soplo del trazo
+    // trazo: la velocidad lo es todo. Sube de golpe y satura; sin puntos nuevos (el
+    // puntero quieto) se apaga enseguida
+    // (quieto = sin puntos nuevos en un rato; con cuadros lentos, el rato es más largo)
     const s = this._stroke;
-    const sp = s.active ? clamp01(s.speed / 1.4) : 0;
-    const bf = this._bandFreq(s.face) * (1 + sp * 2.5);
-    this._glide(this.brush.filter.frequency, Math.min(9000, bf), 0.04);
-    this._glide(this.brush.filter.Q, 10 / (1 + s.width / 6), 0.1);
-    this._glide(this.brush.gain.gain, s.active ? (0.12 + sp * 0.55) * (0.7 + 0.6 * s.pressure) : 0, s.active ? 0.03 : 0.18);
-    this._glide(this.brush.pan.pan, (s.u - 0.5) * 1.4, 0.05);
+    const nowT = this.ctx.currentTime;
+    const frameGap = nowT - (this._updT ?? nowT);
+    this._updT = nowT;
+    if (s.active && nowT - s.t > Math.max(0.07, frameGap * 2.5)) s.speed *= Math.exp(-dt / 0.05);
+    const sp = s.active ? clamp01(s.speed / 1.2) : 0;
+    const v = sp ** 1.4;
+    const bf = this._bandFreq(s.face) * 2 ** (sp * 3.3);
+    this._glide(this.brush.filter.frequency, Math.min(10000, bf), 0.02);
+    this._glide(this.brush.filter.Q, (4.5 - 3.6 * sp) / (1 + s.width / 14), 0.04);
+    const brushTarget = s.active ? (0.03 + 1.2 * v) * (0.7 + 0.6 * s.pressure) : 0;
+    this._glide(this.brush.gain.gain, brushTarget, brushTarget > this._lastBrush ? 0.006 : s.active ? 0.05 : 0.1);
+    this._lastBrush = brushTarget;
+    this._glide(this.brushDrive.gain, 1 + 22 * v, 0.02);
+    this._glide(this.brush.pan.pan, (s.u - 0.5) * 1.4, 0.03);
 
     // masa: el fondo aparece con la forma y se va con ella
     const p = mass > 0.05 ? 1 - Math.exp(-mass / 30) : 0;
@@ -699,8 +796,9 @@ export class SoundEngine {
     // detalle: al máximo, limpio; al bajar, oscilador + bitcrusher
     const k = (7 - detail) / 7; // 0 limpio … 1 lo más crudo
     this._glide(this.oscGain.gain, k > 0 ? 0.025 + k * 0.05 : 0, 0.2);
-    if (this.crusher) {
-      const p = this.crusher.parameters;
+    for (const c of [this.crusher, this.brushCrush]) {
+      if (!c) continue;
+      const p = c.parameters;
       p.get('bits').setTargetAtTime(k > 0 ? 14 - k * 11 : 16, t, 0.05);
       p.get('down').setTargetAtTime(1 + Math.pow(k, 1.6) * 28, t, 0.05);
       p.get('mix').setTargetAtTime(k > 0 ? 0.45 + k * 0.55 : 0, t, 0.08);
