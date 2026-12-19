@@ -282,6 +282,9 @@ window.addEventListener('keydown', (e) => {
 
 // Los pedazos que se desprenden en este cuadro, agrupados por trozo, para el sonido:
 // cuántos granos, de qué cara y dónde están en la pantalla.
+// coral: la cara de cada trozo que muere (sus ramas se sueltan después, con la misma clave)
+const faceOfKey = new Map();
+
 function deathPieces(killed) {
   const byKey = new Map();
   for (const sp of killed) {
@@ -325,14 +328,20 @@ function frame(now) {
   if (killed.length) {
     stage.fadeInk(killed, now, field.detachMs * 1.5);
     outbox.push({ die: killed.map((sp) => sp.id) });
-    sound.dust(deathPieces(killed), { detachMs: field.detachMs, dustMs: field.dustMs });
+    // el coral no: sus granos muertos no se ven caer; suenan sus ramas al soltarse (abajo)
+    if (field.style === 'coral') for (const sp of killed) faceOfKey.set(sp.chunkKey, sp.face ?? 0);
+    else sound.dust(deathPieces(killed), { detachMs: field.detachMs, dustMs: field.dustMs, breakMs: field.breakMs, style: field.style });
   }
 
   field.update(now);
   stage.emitDust(field, now);
-  // coral: cada rama que se suelta se quiebra (el sonido llega cuando ya se ve delgada)
+  // coral: cada rama que se suelta suena en ese instante (ramitas: tenue; ramas: quiebre)
   const broken = stage.dust.takeEmitted();
-  if (field.style === 'coral' && broken.length) sound.branches(broken, field.detachMs);
+  if (field.style === 'coral' && broken.length) {
+    for (const br of broken) br.face = faceOfKey.get(br.key) ?? 0;
+    sound.branches(broken);
+    if (faceOfKey.size > 4000) faceOfKey.clear();
+  }
 
   for (const m of [stage.formMaterial, formView.material]) {
     m.userData.uniforms.uTime.value = t;

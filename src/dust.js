@@ -202,8 +202,8 @@ export class Dust {
     const death = field.death;
     const mode = MODE[death.mode] ?? 0;
     const dur = field.dustMs / 1000;
-    // el coral revienta: su polvo sale todo junto, en lo que dura el estallido
-    const detach = (field.style === 'coral' ? field.breakMs : field.detachMs) / 1000;
+    // el coral revienta y el cristal se quiebra: su polvo sale todo junto
+    const detach = (field.style === 'coral' || field.style === 'cristal' ? field.breakMs : field.detachMs) / 1000;
     // partículas más grandes, menos (y al revés), para que el polvo pese parecido
     const density = Math.min(3, Math.max(0.12, dustSizeFactor(death.size) ** -1.5));
     const P = this.pos.array, D = this.dir.array, X = this.scatter.array, T = this.t0.array;
@@ -284,7 +284,7 @@ export class Dust {
         const meanDur = mode === 1 ? dur * 0.7 : dur;
         const meanDelay = mode === 1 ? Math.min(detach * 0.15, dur * 0.1) / 2 : Math.min(detach * 0.6, dur * 0.4) / 2;
         this.clouds.push({ t0: now / 1000 + meanDelay, dur: meanDur, n, mode, x0, dx, y0, dy });
-        if (this.track) this.emitted.push({ count, x: Math.max(-1, Math.min(1, x0)) });
+        if (this.track) this.emitted.push({ count, key, x: Math.max(-1, Math.min(1, x0)) });
       }
     }
     if (!written) return;

@@ -157,8 +157,9 @@ export class FormField {
     return clamp(this.lifetime * 0.05, 160, 2400) * 2 ** ((50 - this.death.detach) / 25);
   }
 
-  // coral: lo que tarda una rama suelta en reventar (y su polvo en salir), a la vez que
-  // suena su quiebre. Corto: es un estallido; "desprende" lo estira o lo acorta un poco
+  // coral y cristal: lo que tarda una rama suelta en reventar, o un trozo de cristal en
+  // quebrarse (y su polvo en salir), a la vez que suena. Corto: es un estallido;
+  // "desprende" lo estira o lo acorta un poco
   get breakMs() {
     return clamp(this.detachMs * 0.1, 70, 240);
   }
@@ -377,7 +378,8 @@ export class FormField {
     const detach = this.detachMs;
     for (const sp of list) {
       sp.dyingStart = now;
-      sp.detachMs = detach; // cada pedazo se disuelve al ritmo que había al soltarse
+      // cada pedazo se disuelve al ritmo que había al soltarse; el cristal se quiebra
+      sp.detachMs = this.style === 'cristal' ? this.breakMs : detach;
       sp.dyingFrom = sp.applied;
       this.dying.push(sp);
       this._coralEvent({ die: sp });

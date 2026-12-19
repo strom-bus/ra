@@ -29,8 +29,12 @@
 //   opacidad        reverb: cuanto más transparente, más mojado
 //   estilo          orgánico: cálido, más abierto cuanto más forma · cristal: resonador de
 //                   peine, resuena más cuanto más cristal · coral: crepitar, más denso
-//                   cuantas más ramas vivas; cada rama que se suelta se quiebra en ese
-//                   instante: un estallido seco, un cuerpo corto y astillas (casi sin reverb)
+//                   cuantas más ramas vivas. Lo que se suelta suena en ese instante, según
+//                   su tamaño: las ramitas de la punta (la rama adelgaza), un tic tenue y
+//                   afinado; una rama que desaparece, un quiebre seco y explosivo (estallido,
+//                   cuerpo corto, astillas) con su cola de reverb
+//                   cristal: cada trozo se quiebra y suena agudo, a vidrio (parciales
+//                   inarmónicos afinados a su cara); los grandes se astillan en varios
 //   detalle         al máximo, limpio; al bajar entra un oscilador y un bitcrusher
 //   giro X, Y, Z    LFO: barrido del filtro paso bajo · autopan · vibrato de las bandas
 //   luz A / luz B   Leslie de dos rotores: A es la bocina (agudos), B el tambor (graves).
@@ -68,6 +72,7 @@ const ROLE_MUL = { arriba: 2, lado: 1, abajo: 0.5 };
 const MAX_ROT = 0.6; // rad/s del giro con el deslizador al 100
 const GRAIN_RATIOS = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2]; // grados pentatónicos sobre la nota de la cara
 const SNAP_LEVEL = 0.5; // nivel del quiebre de las ramas del coral
+const GLASS_PARTS = [[1, 1, 1], [2.32, 0.5, 0.7], [4.25, 0.28, 0.45], [6.63, 0.15, 0.3]]; // vidrio: razón, nivel, caída
 // la voz de cada cara en el trazo: filtro, dónde se sienta respecto de la nota de la cara,
 // resonancia (en dB para paso bajo/alto), techo y un ajuste de nivel a oído
 const FACE_VOICE = [
@@ -419,7 +424,11 @@ export class SoundEngine {
     // quiebres de las ramas del coral: no se apartan como el polvo
     this.snapBus = g(1);
     this.snapBus.connect(this.master);
-    this.snapBus.connect(g(0.08)).connect(this.wet); // secos: casi sin reverb
+    this.snapBus.connect(g(0.6)).connect(this.wet); // el golpe seco, con su cola de reverb
+    // vidrio del cristal: con algo de reverb (brillo)
+    this.glassBus = g(1);
+    this.glassBus.connect(this.master);
+    this.glassBus.connect(g(0.5)).connect(this.wet);
 
     // nube: el polvo que vuela, mientras se ve
     this.cloud = { filter: bq('bandpass', 3000, 1.3), gain: g(0), pan: ctx.createStereoPanner() };
@@ -597,8 +606,9 @@ export class SoundEngine {
 
   // Trozos que se desprenden en este cuadro.
   // pieces: [{ n (granos), face, x, y (pantalla, -1..1), key }] · tiempos del polvo en ms
-  dust(pieces, { detachMs, dustMs }) {
+  dust(pieces, { detachMs, dustMs, breakMs = 150, style = 'inflado' }) {
     if (!this.ready || !this.enabled || !pieces.length) return;
+    if (style === 'cristal') return this._shatter(pieces, breakMs);
     const now = this.ctx.currentTime;
     const { mode, size, chunk, detach } = this.death;
     const sizeK = size / 100;     // 0 finas … 1 gruesas
@@ -640,31 +650,131 @@ export class SoundEngine {
 
   // Coral: ramas que se sueltan en este cuadro ({ count (partículas), x (pantalla) }).
   // Cada una se quiebra en el momento en que se suelta (cuando empieza a volverse polvo).
-  branches(list, detachMs) {
+  // Las ramitas de la punta (la rama adelgaza) suenan tenues: un tic afinado a su cara;
+  // una rama que desaparece, el quiebre entero. Entre medio, el nivel sube con el tamaño.
+  branches(list) {
     if (!this.ready || !this.enabled) return;
     const now = this.ctx.currentTime;
     this._snapBudget = Math.min(8, this._snapBudget + (this._snapT === undefined ? 8 : (now - this._snapT) * 10));
     this._snapT = now;
-    const delay = 0.005;
     // de más grande a más chica: si hay muchas a la vez, suenan las que más se ven
     const sorted = [...list].sort((a, b) => b.count - a.count);
-    for (let i = 0; i < sorted.length && i < 3 && this._snapBudget >= 1; i++) {
-      this._snapBudget -= 1;
+    let snaps = 0;
+    for (let i = 0; i < sorted.length && i < 6; i++) {
       const br = sorted[i];
-      const size = Math.max(0, Math.min(1, (Math.log2(1 + br.count) - 2.5) / 5));
-      this._snap({ at: now + delay + i * 0.02 + Math.random() * 0.01, size, pan: Math.max(-0.9, Math.min(0.9, br.x * 0.9)) });
+      const at = now + 0.005 + i * 0.02 + Math.random() * 0.01;
+      const pan = Math.max(-0.9, Math.min(0.9, br.x * 0.9));
+      // 0 ramita (unas 20 partículas o menos) … 1 rama entera (unas 160 o más)
+      const big = smooth01(4.3, 7.3, Math.log2(1 + br.count));
+      if (big < 0.25 || snaps >= 3 || this._snapBudget < 1) {
+        this._tick({ at, face: br.face ?? 0, pan, k: Math.max(0.3, big * 4) });
+      } else {
+        this._snapBudget -= 1;
+        snaps++;
+        this._snap({ at, size: big, pan, level: 0.15 + 0.85 * big });
+      }
     }
+  }
+
+  // Una ramita que cae: un tic tenue, afinado a la nota de su cara (k 0..1: cuánto).
+  _tick({ at, face, pan, k }) {
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const fl = ctx.createBiquadFilter();
+    fl.type = 'bandpass';
+    fl.frequency.value = Math.min(7000, this._bandFreq(face) * GRAIN_RATIOS[(Math.random() * GRAIN_RATIOS.length) | 0] * 4);
+    fl.Q.value = 8;
+    const G = ctx.createGain();
+    const P = ctx.createStereoPanner();
+    P.pan.value = pan;
+    G.gain.setValueAtTime(0, at);
+    G.gain.linearRampToValueAtTime(SNAP_LEVEL * 0.12 * k * Math.sqrt(8) / 1.5, at + 0.002);
+    G.gain.setTargetAtTime(0, at + 0.003, 0.012 + Math.random() * 0.012);
+    src.connect(fl).connect(G).connect(P).connect(this.snapBus);
+    src.onended = () => P.disconnect();
+    src.start(at, Math.random() * 3.5, 0.15);
+  }
+
+  // Cristal: los trozos que se quiebran. Cada uno suena agudo, a vidrio, afinado a su
+  // cara (más agudo cuanto más fino el polvo); los grandes se astillan en varios, dentro
+  // de lo que tarda en quebrarse (breakMs).
+  _shatter(pieces, breakMs) {
+    const now = this.ctx.currentTime;
+    const sizeK = this.death.size / 100;
+    const chunkK = this.death.chunk / 100;
+    const win = Math.max(0.03, breakMs / 1000);
+    for (const pc of pieces) {
+      if (this._grainBudget < 1) break;
+      const pings = Math.min(5, 1 + Math.floor(Math.log2(1 + pc.n) * (0.4 + chunkK)));
+      const amp = (0.05 + 0.06 * Math.min(1, Math.sqrt(pc.n) / 4)) / Math.sqrt(pings);
+      for (let j = 0; j < pings && this._grainBudget >= 1; j++) {
+        this._grainBudget -= 1;
+        const base = this._bandFreq(pc.face) * GRAIN_RATIOS[(Math.random() * GRAIN_RATIOS.length) | 0];
+        const f = Math.min(7000, Math.max(1500, base * 2 ** (2 + (1 - sizeK) * 1.5 + Math.random() * 0.6)));
+        this._glass({
+          // suenan mientras el trozo se va (a mitad del quiebre el primero)
+          at: now + win * (0.5 + 0.5 * (j / pings)) + Math.random() * 0.01,
+          f,
+          amp: amp * (0.7 + 0.3 * Math.random()),
+          decay: (0.06 + 0.25 * sizeK) * (0.8 + 0.4 * Math.random()) * (j ? 0.7 : 1),
+          pan: Math.max(-0.95, Math.min(0.95, pc.x * 0.9 + (Math.random() - 0.5) * 0.2)),
+        });
+      }
+    }
+  }
+
+  // Un tintineo de vidrio: un golpecito brillante y parciales inarmónicos que se apagan
+  // rápido (los más agudos, antes).
+  _glass({ at, f, amp, decay, pan }) {
+    const ctx = this.ctx;
+    const out = ctx.createStereoPanner();
+    out.pan.value = pan;
+    out.connect(this.glassBus);
+    let last = null;
+    let lastEnd = 0;
+    for (const [r, l, d] of GLASS_PARTS) {
+      const fr = f * r * (1 + (Math.random() - 0.5) * 0.004);
+      if (fr > 16000) continue;
+      const o = ctx.createOscillator();
+      o.frequency.value = fr;
+      const G = ctx.createGain();
+      G.gain.setValueAtTime(0, at);
+      G.gain.linearRampToValueAtTime(amp * l, at + 0.0015);
+      G.gain.setTargetAtTime(0, at + 0.002, decay * d);
+      o.connect(G).connect(out);
+      const end = at + decay * d * 7 + 0.03;
+      o.start(at);
+      o.stop(end);
+      if (end > lastEnd) {
+        lastEnd = end;
+        last = o;
+      }
+    }
+    // el golpecito
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 5000;
+    const T = ctx.createGain();
+    T.gain.setValueAtTime(0, at);
+    T.gain.linearRampToValueAtTime(amp * 0.8, at + 0.0005);
+    T.gain.setTargetAtTime(0, at + 0.0008, 0.002);
+    src.connect(hp).connect(T).connect(out);
+    src.start(at, Math.random() * 3.5, 0.03);
+    if (last) last.onended = () => out.disconnect();
   }
 
   // Una rama que se quiebra: seca y explosiva. Un estallido de ruido ancho que ataca de
   // golpe, un cuerpo corto y apagado (más grave cuanto más gruesa la rama) y astillas
   // apretadas justo detrás. Todo dura unos 50 ms y casi no tiene reverb.
-  _snap({ at, size, pan }) {
+  _snap({ at, size, pan, level = 1 }) {
     const ctx = this.ctx;
     const out = ctx.createStereoPanner();
     out.pan.value = pan;
     out.connect(this.snapBus);
-    const amp = SNAP_LEVEL * (0.6 + 0.4 * size);
+    const amp = SNAP_LEVEL * level;
     let last = null;
     let lastEnd = 0;
     const hit = (t, a, type, f, Q, decay) => {
