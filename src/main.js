@@ -305,11 +305,13 @@ function deathPieces(killed) {
 }
 
 // ── bucle
-// violencia del trazo → zoom: un trazo tranquilo no acerca; uno saturado, del todo
-const zoomOf = (v) => {
-  const k = Math.min(1, Math.max(0, (v - 0.25) / 0.55));
+// violencia del trazo → zoom y sacudón: un trazo lento no mueve nada; uno rápido, del todo
+const smoothIn = (v, a, b) => {
+  const k = Math.min(1, Math.max(0, (v - a) / (b - a)));
   return k * k * (3 - 2 * k);
 };
+const zoomOf = (v) => smoothIn(v, 0.35, 0.9);
+const kickOf = (v) => smoothIn(v, 0.3, 0.95);
 let lastZoom = 0;
 const lastNdc = { x: 0, y: 0 };
 const strokeVel = { x: 0, y: 0 }; // px/s del trazo en la pantalla, suavizada
@@ -375,7 +377,7 @@ function frame(now) {
   lastNdc.x = nd.x;
   lastNdc.y = nd.y;
   const vel = Math.hypot(strokeVel.x, strokeVel.y);
-  const kv = vel > 1 ? sound.strokeV / vel : 0;
+  const kv = vel > 1 ? kickOf(sound.strokeV) / vel : 0;
   const kx = Math.round(strokeVel.x * kv * 20) / 20;
   const ky = Math.round(strokeVel.y * kv * 20) / 20;
   if (kx !== lastKick.x || ky !== lastKick.y) {

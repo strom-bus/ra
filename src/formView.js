@@ -7,22 +7,24 @@ import { damp } from './motion.js';
 
 const GUIDES_S = 0.45; // transición de las guías (s)
 const INK_S = 0.3;     // aparición de los trazos (s)
-const ZOOM = 1.35;     // cuánto se acerca a la forma con el trazo violento
-// sacudón: el trazo violento empuja la forma hacia donde va. Dos resortes poco amortiguados
-// (se pasan un poco y rebotan): el giro, más seco; el desplazamiento, más suelto
-const KICK_ROT = 0.55;   // giro máximo (rad)
-const KICK_SHIFT = 0.2;  // desplazamiento máximo (fracción de media pantalla)
-const ROT_SPRING = { k: 170, c: 12 };
-const SHIFT_SPRING = { k: 90, c: 9 };
+const ZOOM = 1.2;      // cuánto se acerca a la forma con el trazo violento
+// sacudón: el trazo rápido empuja la forma, poco, hacia donde va. Resortes con amortiguación
+// crítica: arranca quieta, acelera, frena y llega sin rebotar (y vuelve igual)
+const KICK_ROT = 0.2;    // giro máximo (rad, ~11°)
+const KICK_SHIFT = 0.07; // desplazamiento máximo (fracción de media pantalla)
+const ROT_SPRING = { k: 49, c: 14 };   // ω 7: a la mitad en ~0.24 s
+const SHIFT_SPRING = { k: 25, c: 10 }; // ω 5: más suelto
+const ZOOM_IN = { k: 30, c: 11 };      // el zoom también acelera al entrar
+const ZOOM_OUT = { k: 5, c: 4.5 };     // y vuelve lento
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 // Vista solo-forma: la misma forma que crece dentro de la pirámide, sin la pirámide.
 // Capas (teclas S y W): 0 solo la forma · 1 también la pirámide, los arcos de las luces
 // y las luces (el encuadre pasa de la forma a la pirámide entera) · 2 también los trazos.
 // Zoom (0..1, setZoom): mientras el trazo suena violento se acerca a la forma; entra
-// rápido y vuelve suave cuando pasa. Sacudón (setKick): la dirección del trazo en la
-// pantalla por su violencia; la forma gira y se desplaza hacia allí y vuelve con un
-// rebote. Va encima de la orientación compartida: al soltar, vuelve a ella.
+// acelerando y vuelve suave cuando pasa. Sacudón (setKick): la dirección del trazo en la
+// pantalla, sólo si es rápido; la forma gira y se desplaza un poco hacia allí, acelerando
+// y sin rebote. Va encima de la orientación compartida: al soltar, vuelve a ella.
 // El giro es compartido: la orientación viene de fuera (la de la pirámide), y al
 // arrastrar aquí se gira lo mismo que en la pantalla de control.
 // Se encuadra sola: sigue el centro y el tamaño de la forma con amortiguación.
@@ -68,6 +70,7 @@ export class FormView {
     this.zoom = 0;
     this.zoomK = 0; // 0 encuadre normal … 1 cerca de la forma
     this.kick = { x: 0, y: 0 };
+    this._zoomV = 0;
     this._rot = { x: 0, y: 0, vx: 0, vy: 0 };
     this._shift = { x: 0, y: 0, vx: 0, vy: 0 };
     this._kickQ = new THREE.Quaternion();
@@ -200,7 +203,15 @@ export class FormView {
     this.frame.setInkOpacity(this.inkT * (2 - this.inkT)); // ease-out
     // zoom a la forma (solo si hay forma)
     const zoomTarget = b.empty ? 0 : this.zoom;
-    this.zoomK = damp(this.zoomK, zoomTarget, zoomTarget > this.zoomK ? 5 : 1.4, Math.max(0, dt));
+    {
+      const { k, c } = zoomTarget > this.zoomK ? ZOOM_IN : ZOOM_OUT;
+      this._zoomV += ((zoomTarget - this.zoomK) * k - this._zoomV * c) * sdt;
+      this.zoomK += this._zoomV * sdt;
+      if (this.zoomK <= 0 || this.zoomK >= 1) {
+        this.zoomK = Math.max(0, Math.min(1, this.zoomK));
+        this._zoomV = 0;
+      }
+    }
     if (this.zoomK > 1e-4) {
       const z = this.zoomK;
       this.center.lerp(this.formCenter, z);
