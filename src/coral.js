@@ -52,8 +52,8 @@ const OUTWARD = 0.9;    // tendencia a crecer hacia fuera desde el centro, como 
 const JITTER = 0.12;    // desorden orgánico en cada paso
 const MAX_ITER = 200;
 const MAX_AGE = 60;     // un punto que no se alcanza en tantos pasos se abandona
-const STEP_MS = 24;     // un paso nace tanto después que el anterior
-const SEG_MS = 240;     // y tarda esto en estirarse
+const STEP_MS = 12;     // un paso nace tanto después que el anterior
+const SEG_MS = 130;     // y tarda esto en estirarse
 const GAMMA = 2.9;
 const CAP_PHIS = [0, 0.7, 1.2];
 

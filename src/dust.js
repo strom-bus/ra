@@ -202,7 +202,8 @@ export class Dust {
     const death = field.death;
     const mode = MODE[death.mode] ?? 0;
     const dur = field.dustMs / 1000;
-    const detach = field.detachMs / 1000;
+    // el coral revienta: su polvo sale todo junto, en lo que dura el estallido
+    const detach = (field.style === 'coral' ? field.breakMs : field.detachMs) / 1000;
     // partículas más grandes, menos (y al revés), para que el polvo pese parecido
     const density = Math.min(3, Math.max(0.12, dustSizeFactor(death.size) ** -1.5));
     const P = this.pos.array, D = this.dir.array, X = this.scatter.array, T = this.t0.array;

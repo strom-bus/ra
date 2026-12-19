@@ -27,7 +27,7 @@ const fract = (x) => x - Math.floor(x);
 // ventana principal (age); la otra ventana solo aplica las muertes que recibe (killIds).
 
 const ISO = 0.5;
-const GROW_MS = 900;       // cuánto tarda un grano en crecer por completo
+const GROW_MS = 320;       // cuánto tarda un grano en crecer por completo (casi todo en los primeros 150 ms)
 const CLEAR_MS = 420;      // disolución al borrar todo
 const STYLE_IN_MS = 420;   // entrada al cambiar de estilo
 const DEATH_MIN = 0.3;     // el primer pedazo se desprende al 30 % de la vida
@@ -155,6 +155,12 @@ export class FormField {
   // "desprende" y "vuelo" lo multiplican de ×4 (lento) a ×¼ (rápido)
   get detachMs() {
     return clamp(this.lifetime * 0.05, 160, 2400) * 2 ** ((50 - this.death.detach) / 25);
+  }
+
+  // coral: lo que tarda una rama suelta en reventar (y su polvo en salir), a la vez que
+  // suena su quiebre. Corto: es un estallido; "desprende" lo estira o lo acorta un poco
+  get breakMs() {
+    return clamp(this.detachMs * 0.1, 70, 240);
   }
 
   get dustMs() {
@@ -527,7 +533,7 @@ export class FormField {
     }
 
     // el coral se sigue estirando aunque el campo no cambie
-    if (this.style === 'coral' && this.coral.isGrowing(now, this.detachMs)) this.dirty = true;
+    if (this.style === 'coral' && this.coral.isGrowing(now, this.breakMs)) this.dirty = true;
 
     // entrada breve al cambiar de estilo: de 0.94 a 1, nunca desde 0
     const st = Math.min(1, (now - this.styleChangedAt) / STYLE_IN_MS);
@@ -732,7 +738,7 @@ export class FormField {
         this._coralBase = [];
       }
       if (this._coralEvents.length) {
-        c.apply(this._coralEvents, now, this.detachMs);
+        c.apply(this._coralEvents, now, this.breakMs);
         this._coralEvents.length = 0;
       }
       if (c.dust.length) {
@@ -744,7 +750,7 @@ export class FormField {
         c.dustGroups.length = 0;
       }
     }
-    c.build({ now, fadeMs: this.detachMs, shrink });
+    c.build({ now, fadeMs: this.breakMs, shrink });
     if (c.arraysChanged) {
       c.arraysChanged = false;
       for (const v of this.views) {

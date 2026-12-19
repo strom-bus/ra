@@ -458,7 +458,8 @@ export class Stage {
     target.z += Math.sin(local.x * 5.3 + local.y * 2.9) * 0.035;
 
     const reduced = reducedMotion();
-    const flight = reduced ? 0 : 620 + Math.random() * 260;
+    // vuelo corto: la forma aparece casi con el trazo (y con su sonido)
+    const flight = reduced ? 0 : 180 + Math.random() * 80;
     if (!reduced) this.particles.spawn(local, target, now, flight, this.gesture.id);
 
     const splat = {
