@@ -100,6 +100,9 @@ const sync = createSync((msg) => {
     case 'zoom':
       view.setZoom(msg.k);
       break;
+    case 'kick':
+      view.setKick(msg.x, msg.y);
+      break;
     case 'form':
       applyForm(msg);
       break;

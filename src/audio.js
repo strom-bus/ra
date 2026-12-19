@@ -163,6 +163,7 @@ export class SoundEngine {
     this.violence = 0;
     this._violHold = 0;
     this._strokeV = 0; // violencia del trazo en este cuadro (0..1)
+    this.strokeV = 0;
     this._grainBudget = 0;
     this._last = new Map();
     this._updateNotes();
@@ -945,6 +946,7 @@ export class SoundEngine {
     this._glide(this.brushDrive.gain, 1 + 22 * v, 0.02);
     this._glide(this.brush.pan.pan, (s.u - 0.5) * 1.4, 0.03);
     this._strokeV = v;
+    this.strokeV = v; // para la imagen: el sacudón de la forma
     // violencia: sigue a la saturación del trazo al instante; se sostiene medio segundo
     // y después cae suave
     const viol = s.active && this.enabled ? v : 0;

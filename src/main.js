@@ -311,6 +311,9 @@ const zoomOf = (v) => {
   return k * k * (3 - 2 * k);
 };
 let lastZoom = 0;
+const lastNdc = { x: 0, y: 0 };
+const strokeVel = { x: 0, y: 0 }; // px/s del trazo en la pantalla, suavizada
+const lastKick = { x: 0, y: 0 };
 let last = performance.now();
 function frame(now) {
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); // el primer cuadro puede llegar con hora anterior
@@ -359,6 +362,29 @@ function frame(now) {
     branches: field.style === 'coral' ? field.coral.living : 0,
     particles: stage.dust.cloud(now),
   });
+  // sacudón: la dirección del trazo en la pantalla (en píxeles) por su violencia
+  const nd = stage.pointer.ndc;
+  const W = stage.canvas.clientWidth || 1, H = stage.canvas.clientHeight || 1;
+  if (stage.mode === 'draw' && dt > 0) {
+    const k = 1 - Math.exp(-dt / 0.04);
+    strokeVel.x += (((nd.x - lastNdc.x) * W) / dt - strokeVel.x) * k;
+    strokeVel.y += (((nd.y - lastNdc.y) * H) / dt - strokeVel.y) * k;
+  } else {
+    strokeVel.x = strokeVel.y = 0;
+  }
+  lastNdc.x = nd.x;
+  lastNdc.y = nd.y;
+  const vel = Math.hypot(strokeVel.x, strokeVel.y);
+  const kv = vel > 1 ? sound.strokeV / vel : 0;
+  const kx = Math.round(strokeVel.x * kv * 20) / 20;
+  const ky = Math.round(strokeVel.y * kv * 20) / 20;
+  if (kx !== lastKick.x || ky !== lastKick.y) {
+    lastKick.x = kx;
+    lastKick.y = ky;
+    formView.setKick(kx, ky);
+    sync.post({ type: 'kick', x: kx, y: ky });
+  }
+
   // zoom a la forma mientras el trazo suena violento (también en la otra ventana)
   const zoom = Math.round(zoomOf(sound.violence) * 20) / 20;
   if (zoom !== lastZoom) {

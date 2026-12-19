@@ -7,14 +7,22 @@ import { damp } from './motion.js';
 
 const GUIDES_S = 0.45; // transición de las guías (s)
 const INK_S = 0.3;     // aparición de los trazos (s)
-const ZOOM = 2;        // cuánto se acerca a la forma con el trazo violento
+const ZOOM = 1.35;     // cuánto se acerca a la forma con el trazo violento
+// sacudón: el trazo violento empuja la forma hacia donde va. Dos resortes poco amortiguados
+// (se pasan un poco y rebotan): el giro, más seco; el desplazamiento, más suelto
+const KICK_ROT = 0.55;   // giro máximo (rad)
+const KICK_SHIFT = 0.2;  // desplazamiento máximo (fracción de media pantalla)
+const ROT_SPRING = { k: 170, c: 12 };
+const SHIFT_SPRING = { k: 90, c: 9 };
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 // Vista solo-forma: la misma forma que crece dentro de la pirámide, sin la pirámide.
 // Capas (teclas S y W): 0 solo la forma · 1 también la pirámide, los arcos de las luces
 // y las luces (el encuadre pasa de la forma a la pirámide entera) · 2 también los trazos.
 // Zoom (0..1, setZoom): mientras el trazo suena violento se acerca a la forma; entra
-// rápido y vuelve suave cuando pasa.
+// rápido y vuelve suave cuando pasa. Sacudón (setKick): la dirección del trazo en la
+// pantalla por su violencia; la forma gira y se desplaza hacia allí y vuelve con un
+// rebote. Va encima de la orientación compartida: al soltar, vuelve a ella.
 // El giro es compartido: la orientación viene de fuera (la de la pirámide), y al
 // arrastrar aquí se gira lo mismo que en la pantalla de control.
 // Se encuadra sola: sigue el centro y el tamaño de la forma con amortiguación.
@@ -59,6 +67,11 @@ export class FormView {
     this.inkT = 0;
     this.zoom = 0;
     this.zoomK = 0; // 0 encuadre normal … 1 cerca de la forma
+    this.kick = { x: 0, y: 0 };
+    this._rot = { x: 0, y: 0, vx: 0, vy: 0 };
+    this._shift = { x: 0, y: 0, vx: 0, vy: 0 };
+    this._kickQ = new THREE.Quaternion();
+    this._kickE = new THREE.Euler();
 
     // polvo de lo que se desprende (en el mundo: no gira con la forma)
     this.dust = new Dust({ size: 2.2 });
@@ -102,6 +115,20 @@ export class FormView {
     this.zoom = k;
   }
 
+  // x, y: dirección del trazo en la pantalla (y hacia arriba) por su violencia, -1..1
+  setKick(x, y) {
+    this.kick.x = x;
+    this.kick.y = y;
+  }
+
+  // resorte amortiguado hacia el sacudón (semi-implícito; estable con cuadros lentos)
+  _spring(s, { k, c }, dt) {
+    for (const [p, v, target] of [['x', 'vx', this.kick.x], ['y', 'vy', this.kick.y]]) {
+      s[v] += ((target - s[p]) * k - s[v] * c) * dt;
+      s[p] += s[v] * dt;
+    }
+  }
+
   // distancia de cámara para que entre una esfera de ese radio
   _fit(radius) {
     const fov = THREE.MathUtils.degToRad(this.camera.fov / 2);
@@ -141,6 +168,15 @@ export class FormView {
   update(dt, t) {
     const q = this.getOrientation?.();
     if (q) this.pivot.quaternion.copy(q);
+    // sacudón: encima de la orientación compartida (en ejes de la pantalla)
+    const sdt = Math.min(0.05, Math.max(0, dt));
+    this._spring(this._rot, ROT_SPRING, sdt);
+    this._spring(this._shift, SHIFT_SPRING, sdt);
+    if (Math.abs(this._rot.x) + Math.abs(this._rot.y) > 1e-4) {
+      // hacia la derecha: el frente gira a la derecha (eje Y); hacia arriba: sube (eje X)
+      this._kickE.set(-this._rot.y * KICK_ROT, this._rot.x * KICK_ROT, 0);
+      this.pivot.quaternion.premultiply(this._kickQ.setFromEuler(this._kickE));
+    }
 
     // encuadre de la forma, amortiguado
     const b = this.field.bounds;
@@ -176,8 +212,12 @@ export class FormView {
     this.mesh.position.copy(this.center).negate(); // el pivote gira alrededor del centro de la forma
     // los arcos de las luces rodean el centro de la pirámide, esté donde esté en pantalla
     this.guides.group.position.copy(this.mesh.position).applyQuaternion(this.pivot.quaternion);
-    this.camera.position.set(0, 0, this.distance);
-    this.camera.lookAt(0, 0, 0);
+    // el desplazamiento del sacudón: la cámara se corre al revés (la forma va hacia el trazo)
+    const half = this.distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const sx = -this._shift.x * KICK_SHIFT * half * this.camera.aspect;
+    const sy = -this._shift.y * KICK_SHIFT * half;
+    this.camera.position.set(sx, sy, this.distance);
+    this.camera.lookAt(sx, sy, 0);
 
     this.material.userData.uniforms.uTime.value = t;
 
