@@ -11,6 +11,12 @@
 //                   (pasabanda), III fina (paso alto, un raspado), IV silbido afinado.
 //                   En el centro de la cara, su voz pura; hacia una arista el filtro se
 //                   abre y resuena, y la voz se funde con la de la cara del otro lado
+//   trazo → fondo   el trazo no va encima del fondo: lo excita. Con su velocidad hincha el
+//                   viento y el retumbe, empuja la saturación y acentúa la banda de su
+//                   cara; en orgánico abre el filtro cálido, en cristal el peine resuena
+//                   más y se afina a la nota de la cara, en coral el crepitar se acelera
+//                   y se espesa. Con forma a la vista, el ruido del trazo entra al fondo
+//                   (toma el carácter del estilo); sin forma, suena directo
 //   trazo (dibujar) violento: ruido con su propia cadena cruda (saturación fuerte, y el
 //                   bitcrusher del detalle). La velocidad lo es todo: lento, casi nada;
 //                   rápido, un rugido brillante que sube de golpe; quieto, se corta.
@@ -150,6 +156,8 @@ export class SoundEngine {
     this._lastCrack = 0;
     this.violence = 0;
     this._violHold = 0;
+    this._strokeV = 0; // violencia del trazo en este cuadro (0..1)
+    this._lastAcc = 0;
     this._grainBudget = 0;
     this._last = new Map();
     this._updateNotes();
@@ -321,7 +329,8 @@ export class SoundEngine {
     crackle.loop = true;
     crackle.start();
     const gate = g(0.08);
-    const crackleDepth = g(2.4);
+    this.crackleDepth = g(2.4);
+    const crackleDepth = this.crackleDepth;
     crackle.connect(crackleDepth).connect(gate.gain);
     styleIn.connect(gate).connect(bq('bandpass', 1900, 0.55)).connect(g(2.2)).connect(this.gCoral).connect(styleOut);
 
@@ -331,7 +340,8 @@ export class SoundEngine {
     this.driveMakeup = g(1.3);
     this.hp = bq('highpass', 40, 0.6);
     this.lp = bq('lowpass', 9000, 0.6);
-    styleOut.connect(this.drive).connect(this.driveMakeup).connect(this.hp).connect(this.lp);
+    this.driveIn = g(1); // el trazo empuja la saturación
+    styleOut.connect(this.driveIn).connect(this.drive).connect(this.driveMakeup).connect(this.hp).connect(this.lp);
 
     // ── Leslie: tambor (luz B, graves) y bocina (luz A, agudos)
     const lesOut = g(1);
@@ -432,8 +442,13 @@ export class SoundEngine {
     this.brushVol = g(0);
     let brushChain = this.brushSum.connect(this.brushDrive).connect(this.brushShaper);
     if (this.brushCrush) brushChain = brushChain.connect(this.brushCrush);
-    brushChain.connect(g(0.5)).connect(this.brush.pan).connect(this.brushVol).connect(trim);
-    this.brush.pan.connect(g(0.3)).connect(this.wet);
+    // una parte directa (después de la compuerta: suena desde el primer punto) y otra que
+    // entra al fondo y toma el carácter del estilo; con forma a la vista, pesa la segunda
+    this.brushDirect = g(1);
+    this.brushToStyle = g(0);
+    brushChain.connect(g(0.5)).connect(this.brush.pan);
+    this.brush.pan.connect(this.brushDirect).connect(this.brushVol).connect(trim);
+    this.brush.pan.connect(this.brushToStyle).connect(styleIn);
 
     // ── LFO del giro
     this.lfoX = lfo();
@@ -767,10 +782,12 @@ export class SoundEngine {
     faces.forEach((f, i) => {
       const facing = Math.max(0, f.facing);
       const ink = f.ink > 0.0005 ? Math.pow(f.ink * 8, 0.6) : 0;
-      const lvl = Math.min(1.2, ink * (0.3 + 0.7 * facing) * 0.55 + f.activity * 0.4);
+      // la cara que se dibuja se acentúa con la violencia del trazo (y sube enseguida)
+      const accent = f.activity * (0.4 + 0.9 * this._strokeV);
+      const lvl = Math.min(1.2, ink * (0.3 + 0.7 * facing) * 0.55 + accent);
       this.faceLevels[i] = Math.min(1, lvl);
       const b = this.bands[i];
-      this._glide(b.gain.gain, lvl * qComp * 0.5, tau);
+      this._glide(b.gain.gain, lvl * qComp * 0.5, accent > 0.05 ? Math.min(tau, 0.08) : tau);
       this._glide(b.filter.Q, Q, 0.2);
       if (f.role !== this._faceRole[i]) {
         this._faceRole[i] = f.role;
@@ -812,6 +829,7 @@ export class SoundEngine {
     this._lastBrush = brushTarget;
     this._glide(this.brushDrive.gain, 1 + 22 * v, 0.02);
     this._glide(this.brush.pan.pan, (s.u - 0.5) * 1.4, 0.03);
+    this._strokeV = v;
     // violencia: sigue a la saturación del trazo al instante; se sostiene medio segundo
     // y después cae suave
     const viol = s.active && this.enabled ? v : 0;
@@ -843,11 +861,25 @@ export class SoundEngine {
     const open = Math.max(mass > 0.05 ? 1 - Math.exp(-mass / 6) : 0, pe > 1 ? 1 - Math.exp(-pe / 120) : 0);
     this._glide(this.gate.gain, open, open > this._lastGate ? 0.3 : 0.6);
     this._lastGate = open;
-    this._glide(this.rumbleGain.gain, Math.min(1, mass / 260) * 0.5, 0.6);
-    // el carácter de cada estilo también sigue a su geometría
-    this._glide(this.infladoLp.frequency, 900 + 2400 * p, 0.5);  // más forma, más abierto
-    this._glide(this.combFb.gain, 0.55 + 0.33 * p, 0.5);        // más cristal, más resonancia
-    this._glide(this.crackle.playbackRate, 0.35 + 1.4 * Math.min(1, branches / 1500), 0.5); // más ramas, más crepitar
+    // el trazo excita el fondo: sube con él al instante y vuelve despacio
+    const rising = v > this._lastAcc + 1e-3;
+    const acc = (slow) => (rising ? 0.03 : slow);
+    this._lastAcc = v;
+    // con forma a la vista, el ruido del trazo se mete en el fondo en vez de taparlo
+    // (el fondo excitado manda: el ruido del trazo queda a su altura, no encima)
+    this._glide(this.brushDirect.gain, 1 / (1 + 10 * p), 0.2);
+    this._glide(this.brushToStyle.gain, 0.08 * p, 0.2);
+    this._glide(this.washGain.gain, 0.16 * (1 + 1.6 * v), acc(0.35));                       // el viento se hincha
+    this._glide(this.wash.frequency, 700 * 2 ** (2 * v), acc(0.4));                          // y se aclara
+    this._glide(this.rumbleGain.gain, Math.min(1, mass / 260) * 0.5 * (1 + 0.8 * v), acc(0.6)); // y el retumbe
+    this._glide(this.driveIn.gain, 1 + 2.5 * v, acc(0.4));                                  // y satura
+    // el carácter de cada estilo sigue a su geometría, y el trazo lo empuja
+    this._glide(this.infladoLp.frequency, Math.min(12000, (900 + 2400 * p) * 2 ** (2.3 * v)), acc(0.5)); // orgánico: se abre
+    this._glide(this.combFb.gain, Math.min(0.94, 0.55 + 0.33 * p + 0.3 * v), acc(0.5));                // cristal: resuena
+    this._glide(this.comb.delayTime, 1 / (s.active ? this._bandFreq(s.face) * 2 : this.f0 * 4), s.active ? 0.06 : 0.4); // y se afina a la cara
+    const crackleRate = 0.35 + 1.4 * Math.min(1, branches / 1500); // coral: más ramas, más crepitar
+    this._glide(this.crackle.playbackRate, crackleRate * (1 + 2.5 * v), acc(0.5));          // y el trazo lo acelera
+    this._glide(this.crackleDepth.gain, 2.4 * (1 + 1.2 * v), acc(0.5));                       // y lo espesa
 
     // LFO del giro: la velocidad de cada eje es la frecuencia; quieto, sin modulación
     const [sx, sy, sz] = speeds;
@@ -920,7 +952,6 @@ export class SoundEngine {
     // tono: nota base del oscilador y del peine
     for (const o of this.oscs) this._glide(o.frequency, this.f0, 0.15);
     this._glide(this.sub.frequency, this.f0 / 2, 0.15);
-    this._glide(this.comb.delayTime, 1 / (this.f0 * 4), 0.05);
     // detalle: al máximo, limpio; al bajar, oscilador + bitcrusher
     const k = (7 - detail) / 7; // 0 limpio … 1 lo más crudo
     this._glide(this.oscGain.gain, k > 0 ? 0.025 + k * 0.05 : 0, 0.2);
