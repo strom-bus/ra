@@ -13,13 +13,16 @@
 //                   abre y resuena, y la voz se funde con la de la cara del otro lado
 //   trazo → fondo   el trazo no va encima del fondo: lo excita. Con su velocidad hincha el
 //                   viento y el retumbe, empuja la saturación y acentúa la banda de su
-//                   cara; en orgánico abre el filtro cálido, en cristal el peine resuena
-//                   más y se afina a la nota de la cara, en coral el crepitar se acelera
-//                   y se espesa. Con forma a la vista, el ruido del trazo entra al fondo
+//                   cara; en orgánico abre el filtro cálido, en cristal hincha el coro (un
+//                   acorde abierto afinado a la cara, que al cambiar de cara se funde en
+//                   otro, nunca se desliza; los graves florecen y la cola es larga), en
+//                   coral el crepitar se acelera y se espesa. Con forma a la vista, el ruido del trazo entra al fondo
 //                   (toma el carácter del estilo); sin forma, suena directo
 //   trazo (dibujar) violento: ruido con su propia cadena cruda (saturación fuerte, y el
 //                   bitcrusher del detalle). La velocidad lo es todo: lento, casi nada;
-//                   rápido, un rugido brillante que sube de golpe; quieto, se corta.
+//                   rápido, un rugido brillante que sube de golpe; quieto, se corta. En
+//                   cristal la velocidad no sube el tono (sonaba a motor): sólo lo hace
+//                   más fuerte, más sucio y más ancho.
 //                   Cada quiebre brusco del trazo es un latigazo de ruido. No pasa por la
 //                   compuerta: el trazo se ve desde el primer punto y suena desde ahí
 //   trazo (grosor)  filtro paso alto: trazo fino, sonido delgado; grueso, con cuerpo
@@ -28,7 +31,8 @@
 //   saturación      resonancia de las bandas (de soplo a tono) + saturación (drive)
 //   opacidad        reverb: cuanto más transparente, más mojado
 //   estilo          orgánico: cálido, más abierto cuanto más forma · cristal: resonador de
-//                   peine, resuena más cuanto más cristal · coral: crepitar, más denso
+//                   peine, resuena más cuanto más cristal, y el coro (quieto, apenas, en
+//                   la nota del fondo; con el trazo, grande) · coral: crepitar, más denso
 //                   cuantas más ramas vivas. Lo que se suelta suena en ese instante, según
 //                   su tamaño: las ramitas de la punta (la rama adelgaza), un tic tenue y
 //                   afinado; una rama que desaparece, un quiebre seco y explosivo (estallido,
@@ -75,6 +79,10 @@ const MAX_ROT = 0.6; // rad/s del giro con el deslizador al 100
 const GRAIN_RATIOS = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2]; // grados pentatónicos sobre la nota de la cara
 const SNAP_LEVEL = 0.5; // nivel del quiebre de las ramas del coral
 const GLASS_LEVEL = 0.45; // nivel de la explosión lejana del cristal
+// el coro del cristal: razón sobre la raíz de la cara, nivel, Q (raíz grave, quinta, octavas)
+const CORO = [[0.5, 1, 40], [1, 0.9, 50], [1.5, 0.7, 60], [2, 0.6, 70], [3, 0.45, 80], [4, 0.35, 90], [6, 0.25, 100], [8, 0.2, 110]];
+const CORO_K = 18; // compensa lo poco que deja pasar un filtro tan fino
+const CORO_REG = [55, 82, 110, 147]; // registro de la raíz por cara: I la más honda … IV la más alta
 // lleva una frecuencia a la octava [lo, 2·lo) (conserva la nota de la cara)
 const fold = (f, lo) => {
   while (f >= 2 * lo) f /= 2;
@@ -326,6 +334,26 @@ export class SoundEngine {
     this.comb.connect(combFb).connect(this.comb);
     this.comb.connect(combHp).connect(this.gCristal).connect(styleOut);
     styleIn.connect(g(0.25)).connect(this.gCristal);
+    // cristal: el coro — resonancias finísimas sobre el ruido, un acorde abierto afinado a
+    // la cara. El trazo lo hincha; los graves florecen más lento (su filtro es más fino).
+    // Dos juegos: al cambiar de cara, un acorde se funde en el otro (nunca se desliza: nada
+    // de motor). Entra después del paso alto del grosor (es grande con cualquier pincel)
+    this.coro = g(0);
+    this.coroBanks = [0, 1].map(() => {
+      const out = g(0);
+      out.connect(this.coro);
+      const voices = CORO.map(([ratio, lvl, q], k) => {
+        const filter = bq('bandpass', 200 * ratio, q);
+        const gain = g(0);
+        const pan = ctx.createStereoPanner();
+        pan.pan.value = (k % 2 ? 1 : -1) * (0.15 + (0.6 * k) / CORO.length);
+        noise.connect(filter).connect(gain).connect(pan).connect(out);
+        return { filter, gain, ratio, lvl, q };
+      });
+      return { out, voices, face: -2, offT: -10 };
+    });
+    this.coroBank = 0;
+    this._coroLastT = -10;
     // coral: crepitar poroso (el ruido pasa por una compuerta de chasquidos)
     this.gCoral = g(0);
     const crackleBuf = ctx.createBuffer(1, sr * 3, sr);
@@ -358,6 +386,7 @@ export class SoundEngine {
     this.lp = bq('lowpass', 9000, 0.6);
     this.driveIn = g(1); // el trazo empuja la saturación
     styleOut.connect(this.driveIn).connect(this.drive).connect(this.driveMakeup).connect(this.hp).connect(this.lp);
+    this.coro.connect(this.lp);
 
     // ── Leslie: tambor (luz B, graves) y bocina (luz A, agudos)
     const lesOut = g(1);
@@ -412,6 +441,7 @@ export class SoundEngine {
       this.wet.connect(conv).connect(gain).connect(this.master);
       return { conv, gain };
     });
+    this.coro.connect(g(0.4)).connect(this.wet); // el coro, además, florece en la reverb
     this.verbActive = 0;
 
     // polvo: los granos pasan por el remolino (vibrato con un retardo modulado y giro
@@ -944,7 +974,8 @@ export class SoundEngine {
     // potencia constante) con la voz de la cara vecina: en la arista misma, mitad y mitad
     const edge = s.edge;
     const mixN = s.neighbor >= 0 ? 0.5 * smooth01(0.55, 1, edge) : 0;
-    const shift = 2 ** (sp * 3.3 + edge - 0.25);
+    const cristal = this.form.style === 'cristal';
+    const shift = 2 ** ((cristal ? 0 : sp * 3.3) + edge - 0.25); // en cristal sonaba a motor
     const qMul = (1.3 - 0.8 * sp) * (1 + 4 * edge * edge) / (1 + s.width / 28);
     const half = this.ctx.sampleRate / 2;
     FACE_VOICE.forEach((fv, i) => {
@@ -1002,13 +1033,33 @@ export class SoundEngine {
     this._glide(this.brushDirect.gain, 1 / (1 + 10 * p), 0.2);
     this._glide(this.brushToStyle.gain, 0.08 * p, 0.2);
     env(this.washGain.gain, 0.16 * (1 + 1.6 * v), 0.35);                       // el viento se hincha
-    env(this.wash.frequency, 700 * 2 ** (2 * v), 0.4);                          // y se aclara
+    env(this.wash.frequency, 700 * 2 ** ((cristal ? 0.7 : 2) * v), 0.4);        // y se aclara
     env(this.rumbleGain.gain, Math.min(1, mass / 260) * 0.5 * (1 + 0.8 * v), 0.6); // y el retumbe
-    env(this.driveIn.gain, 1 + 2.5 * v, 0.4);                                  // y satura
+    env(this.driveIn.gain, 1 + (cristal ? 1.2 : 2.5) * v, 0.4);                // y satura
+    // (en cristal, menos: el peine aclarado y saturado ruge como un motor; ahí lo que se
+    // hincha es el coro)
     // el carácter de cada estilo sigue a su geometría, y el trazo lo empuja
     env(this.infladoLp.frequency, Math.min(12000, (900 + 2400 * p) * 2 ** (2.3 * v)), 0.5); // orgánico: se abre
-    env(this.combFb.gain, Math.min(0.94, 0.55 + 0.33 * p + 0.3 * v), 0.5);                // cristal: resuena
-    this._glide(this.comb.delayTime, 1 / (s.active ? this._bandFreq(s.face) * 2 : this.f0 * 4), s.active ? 0.06 : 0.4); // y se afina a la cara
+    // cristal: el peine resuena con la forma, quieto en la nota del fondo (si siguiera al
+    // trazo, revolucionaría como un motor); lo que hincha el trazo es el coro
+    env(this.combFb.gain, Math.min(0.94, 0.55 + 0.33 * p), 0.5);
+    this._glide(this.comb.delayTime, 1 / (this.f0 * 4), 0.4);
+    // el coro: trazando, el acorde de su cara; quieto un rato, el de la nota del fondo.
+    // Se hincha con la violencia al instante y se apaga lento
+    if (s.active) this._coroLastT = nowT;
+    const coroCur = this.coroBanks[this.coroBank];
+    const coroWant = s.active ? s.face : nowT - this._coroLastT > 2.5 ? -1 : coroCur.face;
+    if (coroCur.face !== coroWant) {
+      const other = this.coroBanks[1 - this.coroBank];
+      if (nowT - other.offT > 0.5) {
+        this._coroTune(other, coroWant);
+        other.out.gain.setTargetAtTime(1, nowT, 0.04);
+        coroCur.out.gain.setTargetAtTime(0, nowT, 0.15);
+        coroCur.offT = nowT;
+        this.coroBank = 1 - this.coroBank;
+      }
+    }
+    env(this.coro.gain, cristal ? p * (0.15 + (s.active ? 0.4 + 1.8 * v : 0)) : 0, 1.6, 0.04);
     const crackleRate = 0.35 + 1.4 * Math.min(1, branches / 1500); // coral: más ramas, más crepitar
     env(this.crackle.playbackRate, crackleRate * (1 + 2.5 * v), 0.5);          // y el trazo lo acelera
     env(this.crackleDepth.gain, 2.4 * (1 + 1.2 * v), 0.5);                       // y lo espesa
@@ -1044,6 +1095,18 @@ export class SoundEngine {
     if (last !== undefined && Math.abs(last - value) < 1e-4 * (1 + Math.abs(value))) return;
     this._last.set(param, value);
     param.setTargetAtTime(value, this.ctx.currentTime, tau);
+  }
+
+  // afina un juego del coro al acorde de una cara (sin cara, a la nota del fondo)
+  _coroTune(bank, face) {
+    const root = face >= 0 ? fold(this._bandFreq(face), CORO_REG[face]) : fold(this.f0 * 2, 98);
+    const t = this.ctx.currentTime;
+    for (const v of bank.voices) {
+      const f = Math.min(8000, root * v.ratio);
+      v.filter.frequency.setValueAtTime(f, t);
+      v.gain.gain.setValueAtTime(v.lvl * Math.sqrt(v.q / f) * CORO_K, t);
+    }
+    bank.face = face;
   }
 
   _bandFreq(i) {
