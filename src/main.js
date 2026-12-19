@@ -330,6 +330,9 @@ function frame(now) {
 
   field.update(now);
   stage.emitDust(field, now);
+  // coral: cada rama que se suelta se quiebra (el sonido llega cuando ya se ve delgada)
+  const broken = stage.dust.takeEmitted();
+  if (field.style === 'coral' && broken.length) sound.branches(broken, field.detachMs);
 
   for (const m of [stage.formMaterial, formView.material]) {
     m.userData.uniforms.uTime.value = t;

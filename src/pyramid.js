@@ -150,6 +150,20 @@ export class Pyramid {
 
     this.faces = faceTris(this.vertices).map((tri, i) => this._buildFace(i, tri));
     this.inkMeshes = this.faces.map((f) => f.ink);
+    // vecinas: neighbors[k] es la cara que comparte la arista opuesta al vértice k
+    // (en el orden de la geometría de la cara, el mismo de hit.barycoord)
+    const corners = this.faces.map((f) => {
+      const a = f.ink.geometry.attributes.position;
+      return [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(a, k));
+    });
+    const has = (vs, p) => vs.some((q) => q.distanceToSquared(p) < 1e-8);
+    this.faces.forEach((f, i) => {
+      f.neighbors = [0, 1, 2].map((k) => {
+        const e0 = corners[i][(k + 1) % 3];
+        const e1 = corners[i][(k + 2) % 3];
+        return corners.findIndex((vs, j) => j !== i && has(vs, e0) && has(vs, e1));
+      });
+    });
 
     this.edgeMaterial = new THREE.LineBasicMaterial({
       color: 0xffffff,

@@ -146,6 +146,15 @@ export class Dust {
     this.points.renderOrder = 6;
     // resumen de lo que vuela, por trozo, para el sonido (sin recorrer las partículas)
     this.clouds = [];
+    this.emitted = []; // trozos soltados desde la última vez que se leyó (takeEmitted)
+    this.track = false; // solo si alguien los lee
+  }
+
+  // Los trozos soltados desde la última lectura (y se olvidan).
+  takeEmitted() {
+    const list = this.emitted;
+    this.emitted = [];
+    return list;
   }
 
   // Cuánto polvo se ve ahora (partículas × su opacidad, solo dentro de la pantalla) y
@@ -274,6 +283,7 @@ export class Dust {
         const meanDur = mode === 1 ? dur * 0.7 : dur;
         const meanDelay = mode === 1 ? Math.min(detach * 0.15, dur * 0.1) / 2 : Math.min(detach * 0.6, dur * 0.4) / 2;
         this.clouds.push({ t0: now / 1000 + meanDelay, dur: meanDur, n, mode, x0, dx, y0, dy });
+        if (this.track) this.emitted.push({ count, x: Math.max(-1, Math.min(1, x0)) });
       }
     }
     if (!written) return;

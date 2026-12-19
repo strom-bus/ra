@@ -7,6 +7,10 @@
 //   caras I–IV      una banda resonante del ruido por cara, afinadas en quintas y octavas.
 //                   Suena según su tinta y cuánto mira hacia ti; "arriba" sube una
 //                   octava y "abajo" baja una (al girar, el acorde cambia)
+//   trazo (cara)    cada cara tiene su voz: I grave (paso bajo, un rugido), II nasal
+//                   (pasabanda), III fina (paso alto, un raspado), IV silbido afinado.
+//                   En el centro de la cara, su voz pura; hacia una arista el filtro se
+//                   abre y resuena, y la voz se funde con la de la cara del otro lado
 //   trazo (dibujar) violento: ruido con su propia cadena cruda (saturación fuerte, y el
 //                   bitcrusher del detalle). La velocidad lo es todo: lento, casi nada;
 //                   rápido, un rugido brillante que sube de golpe; quieto, se corta.
@@ -17,9 +21,10 @@
 //   tono            la nota base (escala pentatónica)
 //   saturación      resonancia de las bandas (de soplo a tono) + saturación (drive)
 //   opacidad        reverb: cuanto más transparente, más mojado
-//   estilo          inflado: cálido, más abierto cuanto más forma · cristal: resonador de
+//   estilo          orgánico: cálido, más abierto cuanto más forma · cristal: resonador de
 //                   peine, resuena más cuanto más cristal · coral: crepitar, más denso
-//                   cuantas más ramas vivas
+//                   cuantas más ramas vivas; cada rama que se suelta se quiebra (chasquido
+//                   seco, cuerpo de madera y astillas) cuando ya se ve delgada
 //   detalle         al máximo, limpio; al bajar entra un oscilador y un bitcrusher
 //   giro X, Y, Z    LFO: barrido del filtro paso bajo · autopan · vibrato de las bandas
 //   luz A / luz B   Leslie de dos rotores: A es la bocina (agudos), B el tambor (graves).
@@ -43,7 +48,8 @@
 //                   Se abre con un fundido al aparecer forma y se cierra con otro cuando
 //                   se apaga la última partícula (también corta la cola de la reverb)
 //   nube            el polvo que vuela suena mientras se ve: su nivel sigue a las
-//                   partículas visibles y su paneo a dónde están
+//                   partículas visibles y su paneo a dónde están. Con forma a la vista,
+//                   el polvo se aparta (baja) para que se oiga el fondo de cada estilo
 //
 // level (0..1) es la amplitud de salida: la forma la usa para "respirar".
 // violence (0..1): cuán violento suena el trazo (velocidad, saturación, latigazos); las
@@ -55,6 +61,18 @@ const FACE_HARM = [2, 3, 4, 6]; // octava, quinta, doble octava, quinta: un acor
 const ROLE_MUL = { arriba: 2, lado: 1, abajo: 0.5 };
 const MAX_ROT = 0.6; // rad/s del giro con el deslizador al 100
 const GRAIN_RATIOS = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2]; // grados pentatónicos sobre la nota de la cara
+// la voz de cada cara en el trazo: filtro, dónde se sienta respecto de la nota de la cara,
+// resonancia (en dB para paso bajo/alto), techo y un ajuste de nivel a oído
+const FACE_VOICE = [
+  { type: 'lowpass', mul: 1.5, q: 3, max: 6000, trim: 1.3 },   // I: grave, un rugido
+  { type: 'bandpass', mul: 1, q: 3, max: 8000, trim: 1 },      // II: nasal, una voz
+  { type: 'highpass', mul: 4, q: 2, max: 7000, trim: 0.75 },   // III: fina, un raspado
+  { type: 'bandpass', mul: 1, q: 16, max: 7000, trim: 1.6 },   // IV: silbido afinado
+];
+const smooth01 = (a, b, x) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
 const CRUSHER_SRC = `
 class RaCrusher extends AudioWorkletProcessor {
@@ -126,7 +144,8 @@ export class SoundEngine {
     this.faceNotes = ['—', '—', '—', '—'];
     this.faceLevels = [0, 0, 0, 0];
     this._faceRole = ['lado', 'lado', 'lado', 'lado'];
-    this._stroke = { active: false, face: 0, speed: 0, u: 0.5, pressure: 0.5, width: 14, t: 0, anchor: null, dir: null };
+    this._stroke = { active: false, face: 0, speed: 0, u: 0.5, pressure: 0.5, width: 14, t: 0, anchor: null, dir: null, edge: 0, neighbor: -1 };
+    this._snapBudget = 0;
     this._lastBrush = 0;
     this._lastCrack = 0;
     this.violence = 0;
@@ -216,7 +235,14 @@ export class SoundEngine {
 
     // trazo: banda de ruido → envolvente de velocidad → (latigazos) → saturación → crusher
     // (se conecta a la salida más abajo, después de la compuerta)
-    this.brush = { filter: bq('bandpass', 800, 3), gain: g(0), pan: ctx.createStereoPanner() };
+    this.brush = { gain: g(0), pan: ctx.createStereoPanner() };
+    // una voz por cara; suenan la de la cara y, cerca de una arista, la de la vecina
+    this.brushVoices = FACE_VOICE.map((fv) => {
+      const filter = bq(fv.type, 800, fv.q);
+      const gain = g(0);
+      noise.connect(filter).connect(gain).connect(this.brush.gain);
+      return { filter, gain };
+    });
     this.brushSum = g(1);
     this.brushDrive = g(1); // pre-ganancia de la saturación: sube con la velocidad
     this.brushShaper = ctx.createWaveShaper();
@@ -227,7 +253,7 @@ export class SoundEngine {
       for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh(2.5 * ((i / (curve.length - 1)) * 2 - 1)) / k;
       this.brushShaper.curve = curve;
     }
-    noise.connect(this.brush.filter).connect(this.brush.gain).connect(this.brushSum);
+    this.brush.gain.connect(this.brushSum);
 
     // retumbe de la masa
     this.rumble = bq('lowpass', 95, 0.9);
@@ -379,6 +405,11 @@ export class SoundEngine {
     this.swirlSpinDepth = g(0);
     this.swirlSpin.connect(this.swirlSpinDepth).connect(this.swirlPan.pan);
 
+    // quiebres de las ramas del coral: no se apartan como el polvo
+    this.snapBus = g(1);
+    this.snapBus.connect(this.master);
+    this.snapBus.connect(g(0.5)).connect(this.wet);
+
     // nube: el polvo que vuela, mientras se ve
     this.cloud = { filter: bq('bandpass', 3000, 1.3), gain: g(0), pan: ctx.createStereoPanner() };
     noise.connect(this.cloud.filter).connect(this.cloud.gain).connect(this.cloud.pan).connect(this.grainBus);
@@ -491,6 +522,8 @@ export class SoundEngine {
     s.pressure = p.pressure ?? 0.5;
     s.width = p.width;
     s.t = this.ctx ? this.ctx.currentTime : 0;
+    s.edge = p.edge ?? 0;
+    s.neighbor = p.neighbor ?? -1;
     this._turn(p.u, p.v ?? 0.5);
   }
 
@@ -587,6 +620,69 @@ export class SoundEngine {
         });
       }
     }
+  }
+
+  // Coral: ramas que se sueltan en este cuadro ({ count (partículas), x (pantalla) }).
+  // Cada una se quiebra cuando ya se ve delgada (un cuarto de lo que tarda en irse).
+  branches(list, detachMs) {
+    if (!this.ready || !this.enabled) return;
+    const now = this.ctx.currentTime;
+    this._snapBudget = Math.min(8, this._snapBudget + (this._snapT === undefined ? 8 : (now - this._snapT) * 10));
+    this._snapT = now;
+    const delay = Math.min(0.6, Math.max(0.03, (detachMs / 1000) * 0.25));
+    // de más grande a más chica: si hay muchas a la vez, suenan las que más se ven
+    const sorted = [...list].sort((a, b) => b.count - a.count);
+    for (let i = 0; i < sorted.length && i < 3 && this._snapBudget >= 1; i++) {
+      this._snapBudget -= 1;
+      const br = sorted[i];
+      const size = Math.max(0, Math.min(1, (Math.log2(1 + br.count) - 2.5) / 5));
+      this._snap({ at: now + delay + i * 0.035 + Math.random() * 0.02, size, pan: Math.max(-0.9, Math.min(0.9, br.x * 0.9)) });
+    }
+  }
+
+  // Una rama que se quiebra: unas fibras que ceden, el chasquido seco, el cuerpo de
+  // madera (dos resonancias cortas, más graves cuanto más gruesa) y astillas después.
+  _snap({ at, size, pan }) {
+    const ctx = this.ctx;
+    const out = ctx.createStereoPanner();
+    out.pan.value = pan;
+    out.connect(this.snapBus);
+    const amp = 0.35 + 0.5 * size;
+    let last = null;
+    let lastEnd = 0;
+    const hit = (t, a, f, Q, decay) => {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const fl = ctx.createBiquadFilter();
+      fl.type = 'bandpass';
+      fl.frequency.value = f;
+      fl.Q.value = Q;
+      const G = ctx.createGain();
+      G.gain.setValueAtTime(0, t);
+      G.gain.linearRampToValueAtTime(a * Math.sqrt(Q) / 1.5, t + 0.0008);
+      G.gain.setTargetAtTime(0, t + 0.001, decay);
+      src.connect(fl).connect(G).connect(out);
+      const len = decay * 7 + 0.02;
+      src.start(t, Math.random() * 3.5, len);
+      if (t + len > lastEnd) {
+        lastEnd = t + len;
+        last = src;
+      }
+    };
+    // las fibras ceden
+    for (let k = 0; k < 2; k++) hit(at - 0.015 - Math.random() * 0.07, amp * 0.2, 2600 + Math.random() * 2600, 2, 0.003);
+    // el chasquido
+    hit(at, amp, 3400, 0.8, 0.004);
+    // el cuerpo de madera
+    const body = (950 - 550 * size) * (0.93 + Math.random() * 0.14);
+    hit(at, amp * 0.9, body, 16, 0.03 + 0.05 * size);
+    hit(at + 0.002, amp * 0.6, body * 2.31, 12, 0.02 + 0.03 * size);
+    // astillas
+    const splinters = 2 + Math.floor(Math.random() * 3);
+    for (let k = 0; k < splinters; k++) {
+      hit(at + 0.012 + Math.random() * 0.13, amp * (0.3 - k * 0.05), 1800 + Math.random() * 3200, 3, 0.002 + Math.random() * 0.003);
+    }
+    if (last) last.onended = () => out.disconnect();
   }
 
   // un grano de ruido afinado; su envolvente, su tono y su paneo siguen al polvo
@@ -693,9 +789,24 @@ export class SoundEngine {
     if (s.active && nowT - s.t > Math.max(0.07, frameGap * 2.5)) s.speed *= Math.exp(-dt / 0.05);
     const sp = s.active ? clamp01(s.speed / 1.2) : 0;
     const v = sp ** 1.4;
-    const bf = this._bandFreq(s.face) * 2 ** (sp * 3.3);
-    this._glide(this.brush.filter.frequency, Math.min(10000, bf), 0.02);
-    this._glide(this.brush.filter.Q, (4.5 - 3.6 * sp) / (1 + s.width / 14), 0.04);
+    // la voz de la cara; hacia una arista el filtro se abre y resuena, y se funde (a
+    // potencia constante) con la voz de la cara vecina: en la arista misma, mitad y mitad
+    const edge = s.edge;
+    const mixN = s.neighbor >= 0 ? 0.5 * smooth01(0.55, 1, edge) : 0;
+    const shift = 2 ** (sp * 3.3 + edge - 0.25);
+    const qMul = (1.3 - 0.8 * sp) * (1 + 4 * edge * edge) / (1 + s.width / 28);
+    const half = this.ctx.sampleRate / 2;
+    FACE_VOICE.forEach((fv, i) => {
+      const bv = this.brushVoices[i];
+      const w = i === s.face ? Math.cos((mixN * Math.PI) / 2) : i === s.neighbor ? Math.sin((mixN * Math.PI) / 2) : 0;
+      const f = Math.min(fv.max, this._bandFreq(i) * fv.mul * shift);
+      const Q = fv.type === 'bandpass' ? fv.q * qMul : Math.min(18, fv.q * qMul);
+      this._glide(bv.filter.frequency, f, 0.02);
+      this._glide(bv.filter.Q, Q, 0.04);
+      // mismo nivel que una banda de f/1.5 de ancho, sea cual sea el filtro
+      const bw = fv.type === 'lowpass' ? f : fv.type === 'highpass' ? Math.max(500, half - f) : f / Math.max(0.3, Q);
+      this._glide(bv.gain.gain, w * Math.min(4, Math.sqrt(f / 1.5 / bw)) * fv.trim, 0.03);
+    });
     const brushTarget = s.active ? (0.03 + 1.2 * v) * (0.7 + 0.6 * s.pressure) : 0;
     this._glide(this.brush.gain.gain, brushTarget, brushTarget > this._lastBrush ? 0.006 : s.active ? 0.05 : 0.1);
     this._lastBrush = brushTarget;
@@ -721,8 +832,10 @@ export class SoundEngine {
     const pe = particles.energy;
     const cloudK = pe > 1 ? Math.min(1, pe / 900) ** 0.7 : 0;
     const sizeK = this.death.size / 100;
-    const cloudF = 700 * 2 ** ((1 - sizeK) * 3.2) * (this.death.mode === 'explosion' ? 1.3 : 1);
-    this._glide(this.cloud.gain.gain, cloudK * 0.16, 0.12);
+    const cloudF = 450 * 2 ** ((1 - sizeK) * 2.6) * (this.death.mode === 'explosion' ? 1.3 : 1);
+    this._glide(this.cloud.gain.gain, cloudK * 0.07 * (1 - 0.6 * p), 0.12);
+    // con forma a la vista, todo el polvo se aparta: que se oiga el fondo de su estilo
+    this._glide(this.grainOut.gain, 1 - 0.45 * p, 0.3);
     this._glide(this.cloud.filter.frequency, cloudF, 0.3);
     this._glide(this.cloud.pan.pan, particles.x * 0.85, 0.15);
 
@@ -803,7 +916,7 @@ export class SoundEngine {
     // estilo: fundido entre los tres caminos
     this._glide(this.gInflado.gain, style === 'inflado' ? 1 : 0, 0.2);
     this._glide(this.gCristal.gain, style === 'cristal' ? 1.6 : 0, 0.2);
-    this._glide(this.gCoral.gain, style === 'coral' ? 0.6 : 0, 0.2);
+    this._glide(this.gCoral.gain, style === 'coral' ? 1.3 : 0, 0.2); // el crepitar mide poco: es todo picos
     // tono: nota base del oscilador y del peine
     for (const o of this.oscs) this._glide(o.frequency, this.f0, 0.15);
     this._glide(this.sub.frequency, this.f0 / 2, 0.15);

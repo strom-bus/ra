@@ -44,6 +44,7 @@ export class Stage {
 
     // polvo de lo que se desprende: vive en el mundo, no gira con la pirámide
     this.dust = new Dust();
+    this.dust.track = true; // el sonido escucha qué se suelta (ramas del coral)
     this.scene.add(this.dust.points);
     this._dustColor = new THREE.Color();
     this._screenV = new THREE.Vector3();
@@ -412,12 +413,24 @@ export class Stage {
       if (s.splatId != null) p.sp = s.splatId;
       else s.orphans.push(p);
       this.hooks.onInk?.({ ink: 'pt', x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, w, sp: p.sp });
+      // cerca de una arista: edge → 1 (en el centro, 0) y la cara del otro lado
+      const bc = hit.barycoord;
+      let edge = 0;
+      let neighbor = -1;
+      if (bc) {
+        const m = Math.min(bc.x, bc.y, bc.z);
+        const k = m === bc.x ? 0 : m === bc.y ? 1 : 2;
+        edge = clamp(1 - 3 * m, 0, 1);
+        neighbor = face.neighbors?.[k] ?? -1;
+      }
       this.hooks.onStrokePoint?.(face.index, {
         u: hit.uv.x,
         v: hit.uv.y,
         speed: s.speed,
         pressure: this.pointer.pressure,
         width: w,
+        edge,
+        neighbor,
       });
     }
 
