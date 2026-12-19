@@ -360,7 +360,7 @@ body.has-drawn .hint {
 .tabs {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   border-bottom: 1px solid var(--line);
   margin-bottom: 4px;
 }
@@ -392,7 +392,7 @@ body.has-drawn .hint {
   position: absolute;
   left: 0;
   bottom: -1px;
-  width: 20%;
+  width: calc(100% / 6);
   height: 1px;
   background: var(--fg);
   transform: translateX(calc(var(--tab, 0) * 100%));
@@ -485,6 +485,37 @@ body.has-drawn .hint {
 
 .segmented[data-value='deriva'] .segmented-thumb {
   transform: translateX(100%);
+}
+
+/* sonido: el selector de efectos (cinco, a todo el ancho) y la onda del anillo */
+.fx-pick {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.fx-pick .segmented-thumb {
+  width: calc((100% - 4px) / 5);
+}
+
+.fx-pick[data-value='metal'] .segmented-thumb,
+.segmented[data-value='square'] .segmented-thumb {
+  transform: translateX(100%);
+}
+
+.fx-pick[data-value='anillo'] .segmented-thumb,
+.segmented[data-value='sawtooth'] .segmented-thumb {
+  transform: translateX(200%);
+}
+
+.fx-pick[data-value='delay'] .segmented-thumb {
+  transform: translateX(300%);
+}
+
+.fx-pick[data-value='reverb'] .segmented-thumb {
+  transform: translateX(400%);
+}
+
+.buttons.fx-buttons {
+  grid-template-columns: 1fr;
 }
 
 /* muestra del tono elegido (el único color de la interfaz: es el del resultado) */

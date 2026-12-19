@@ -201,6 +201,7 @@ const ui = createUI({
     if (on) sound.start();
   },
   onVolume: (v) => sound.setVolume(v),
+  onFx: (p) => sound.setFx(p),
   onPause: togglePause,
   onUndo: undo,
   onClear: clearAll,
@@ -243,6 +244,7 @@ syncSound();
 sound.setLife(ui.initial.life);
 sound.setBrush(ui.initial.brush);
 sound.setVolume(ui.initial.volume);
+sound.setFx(ui.initial.fx);
 
 // el navegador solo deja arrancar el audio tras un gesto: el primero, en cualquier parte
 window.addEventListener('pointerdown', () => sound.enabled && sound.start(), { once: true, capture: true });
@@ -400,6 +402,7 @@ function frame(now) {
     empty: field.bounds.empty && field.pending.length === 0,
     notes: sound.faceNotes,
     levels: sound.faceLevels,
+    tune: sound.fxTune,
   });
 
   // giro compartido con la otra ventana

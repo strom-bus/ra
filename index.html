@@ -57,6 +57,7 @@
             <button type="button" role="tab" id="tab-luz-a" aria-selected="false" aria-controls="panel-luz-a" tabindex="-1" data-tab="luz-a">luz a</button>
             <button type="button" role="tab" id="tab-luz-b" aria-selected="false" aria-controls="panel-luz-b" tabindex="-1" data-tab="luz-b">luz b</button>
             <button type="button" role="tab" id="tab-vida" aria-selected="false" aria-controls="panel-vida" tabindex="-1" data-tab="vida">vida</button>
+            <button type="button" role="tab" id="tab-sonido" aria-selected="false" aria-controls="panel-sonido" tabindex="-1" data-tab="sonido">sonido</button>
             <span class="tabs-thumb" aria-hidden="true"></span>
           </div>
 
@@ -231,6 +232,133 @@
                 <input type="range" id="death-swirl" min="0" max="100" step="1" value="25" />
                 <output class="value" id="death-swirl-out">25</output>
               </label>
+            </div>
+
+            <div class="tab-panel" role="tabpanel" id="panel-sonido" aria-labelledby="tab-sonido">
+              <div class="segmented fx-pick" id="fx-pick" role="radiogroup" aria-label="efecto" data-value="eq">
+                <span class="segmented-thumb" aria-hidden="true"></span>
+                <button type="button" role="radio" aria-checked="true" tabindex="0" data-fx="eq">eq</button>
+                <button type="button" role="radio" aria-checked="false" tabindex="-1" data-fx="metal">metal</button>
+                <button type="button" role="radio" aria-checked="false" tabindex="-1" data-fx="anillo">anillo</button>
+                <button type="button" role="radio" aria-checked="false" tabindex="-1" data-fx="delay">delay</button>
+                <button type="button" role="radio" aria-checked="false" tabindex="-1" data-fx="reverb">reverb</button>
+              </div>
+              <div class="tab-panels fx-panels">
+                <div class="tab-panel fx-panel is-active" id="fx-eq" role="group" aria-label="eq">
+                  <label class="control control-wide">
+                    <span class="label">graves</span>
+                    <input type="range" id="fx-eq0" min="-15" max="15" step="1" value="0" />
+                    <output class="value" id="fx-eq0-out">0 dB</output>
+                  </label>
+                  <label class="control control-wide">
+                    <span class="label">cuerpo</span>
+                    <input type="range" id="fx-eq1" min="-15" max="15" step="1" value="0" />
+                    <output class="value" id="fx-eq1-out">0 dB</output>
+                  </label>
+                  <label class="control control-wide">
+                    <span class="label">medios</span>
+                    <input type="range" id="fx-eq2" min="-15" max="15" step="1" value="0" />
+                    <output class="value" id="fx-eq2-out">0 dB</output>
+                  </label>
+                  <label class="control control-wide">
+                    <span class="label">presencia</span>
+                    <input type="range" id="fx-eq3" min="-15" max="15" step="1" value="0" />
+                    <output class="value" id="fx-eq3-out">0 dB</output>
+                  </label>
+                  <label class="control control-wide">
+                    <span class="label">aire</span>
+                    <input type="range" id="fx-eq4" min="-15" max="15" step="1" value="0" />
+                    <output class="value" id="fx-eq4-out">0 dB</output>
+                  </label>
+                </div>
+                <div class="tab-panel fx-panel" id="fx-metal" role="group" aria-label="metal">
+                  <label class="control">
+                    <span class="label">mezcla</span>
+                    <input type="range" id="fx-metal-mix" min="0" max="100" step="1" value="0" />
+                    <output class="value" id="fx-metal-mix-out">0</output>
+                  </label>
+                  <label class="control">
+                    <span class="label">resonancia</span>
+                    <input type="range" id="fx-metal-res" min="0" max="100" step="1" value="70" />
+                    <output class="value" id="fx-metal-res-out">70</output>
+                  </label>
+                  <label class="control">
+                    <span class="label">tono</span>
+                    <input type="range" id="fx-metal-tone" min="0" max="100" step="1" value="50" />
+                    <output class="value" id="fx-metal-tone-out">50</output>
+                  </label>
+                  <label class="control">
+                    <span class="label">octava</span>
+                    <input type="range" id="fx-metal-oct" min="-2" max="2" step="1" value="0" />
+                    <output class="value" id="fx-metal-oct-out">0</output>
+                  </label>
+                  <p class="note label dim">afinado a la cara: <b id="fx-metal-note">—</b></p>
+                </div>
+                <div class="tab-panel fx-panel" id="fx-anillo" role="group" aria-label="anillo">
+                  <label class="control">
+                    <span class="label">mezcla</span>
+                    <input type="range" id="fx-ring-mix" min="0" max="100" step="1" value="0" />
+                    <output class="value" id="fx-ring-mix-out">0</output>
+                  </label>
+                  <label class="control">
+                    <span class="label">octava</span>
+                    <input type="range" id="fx-ring-oct" min="-2" max="3" step="1" value="0" />
+                    <output class="value" id="fx-ring-oct-out">0</output>
+                  </label>
+                  <div class="control">
+                    <span class="label" id="fx-ring-wave-label">onda</span>
+                    <div class="segmented" id="fx-ring-wave" role="radiogroup" aria-labelledby="fx-ring-wave-label" data-value="sine">
+                      <span class="segmented-thumb" aria-hidden="true"></span>
+                      <button type="button" role="radio" aria-checked="true" tabindex="0" data-wave="sine">seno</button>
+                      <button type="button" role="radio" aria-checked="false" tabindex="-1" data-wave="square">cuadrada</button>
+                      <button type="button" role="radio" aria-checked="false" tabindex="-1" data-wave="sawtooth">sierra</button>
+                    </div>
+                  </div>
+                  <p class="note label dim">afinado a la cara: <b id="fx-ring-note">—</b></p>
+                </div>
+                <div class="tab-panel fx-panel" id="fx-delay" role="group" aria-label="delay">
+                  <label class="control">
+                    <span class="label">mezcla</span>
+                    <input type="range" id="fx-delay-mix" min="0" max="100" step="1" value="0" />
+                    <output class="value" id="fx-delay-mix-out">0</output>
+                  </label>
+                  <label class="control control-wide">
+                    <span class="label">tiempo</span>
+                    <input type="range" id="fx-delay-time" min="0" max="100" step="1" value="64" />
+                    <output class="value" id="fx-delay-time-out">320 ms</output>
+                  </label>
+                  <label class="control">
+                    <span class="label">repetición</span>
+                    <input type="range" id="fx-delay-fb" min="0" max="100" step="1" value="45" />
+                    <output class="value" id="fx-delay-fb-out">45</output>
+                  </label>
+                  <label class="control">
+                    <span class="label">tono</span>
+                    <input type="range" id="fx-delay-tone" min="0" max="100" step="1" value="60" />
+                    <output class="value" id="fx-delay-tone-out">60</output>
+                  </label>
+                </div>
+                <div class="tab-panel fx-panel" id="fx-reverb" role="group" aria-label="reverb">
+                  <label class="control">
+                    <span class="label">mezcla</span>
+                    <input type="range" id="fx-verb-mix" min="0" max="100" step="1" value="0" />
+                    <output class="value" id="fx-verb-mix-out">0</output>
+                  </label>
+                  <label class="control control-wide">
+                    <span class="label">tamaño</span>
+                    <input type="range" id="fx-verb-size" min="0" max="100" step="1" value="50" />
+                    <output class="value" id="fx-verb-size-out">2.0 s</output>
+                  </label>
+                  <label class="control">
+                    <span class="label">tono</span>
+                    <input type="range" id="fx-verb-tone" min="0" max="100" step="1" value="50" />
+                    <output class="value" id="fx-verb-tone-out">50</output>
+                  </label>
+                </div>
+              </div>
+              <div class="buttons fx-buttons">
+                <button class="btn" id="fx-reset" type="button">restablecer</button>
+              </div>
             </div>
           </div>
 

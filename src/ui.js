@@ -17,10 +17,10 @@ export function formatLife(ms) {
   return `${m < 10 ? Math.round(m * 10) / 10 : Math.round(m)} min`;
 }
 
-export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush, onLife, onDeath, onSound, onVolume, onPause, onUndo, onClear, onPopout }) {
+export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush, onLife, onDeath, onSound, onVolume, onFx, onPause, onUndo, onClear, onPopout }) {
   const $ = (id) => document.getElementById(id);
 
-  // ── pestañas (forma / giro / luz a / luz b / vida)
+  // ── pestañas (forma / giro / luz a / luz b / vida / sonido)
   const tabs = $('tabs');
   const tabBtns = [...tabs.querySelectorAll('[role="tab"]')];
   const selectTab = (name, focus = false) => {
@@ -236,6 +236,64 @@ export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush,
   });
   const volume = bindRange('volume', null, (v) => onVolume(v / 100));
 
+  // ── efectos (pestaña sonido): parten neutros (mezclas en 0, eq plano); eq · metal ·
+  // anillo · delay · reverb, uno a la vista
+  const fxPanels = ['eq', 'metal', 'anillo', 'delay', 'reverb'];
+  bindSegmented('fx-pick', 'fx', (name) => {
+    for (const n of fxPanels) $(`fx-${n}`).classList.toggle('is-active', n === name);
+  });
+  const signed = (v) => (v > 0 ? `+${v}` : String(v));
+  const delayTime = (v) => 0.03 * 40 ** (v / 100); // 30 ms … 1.2 s
+  const verbSize = (v) => 0.4 * 25 ** (v / 100);   // 0.4 … 10 s
+  const fxRanges = [
+    ...[0, 1, 2, 3, 4].map((i) => bindRange(`fx-eq${i}`, (v) => `${signed(v)} dB`, () => emitFx())),
+    bindRange('fx-metal-mix', null, () => emitFx()),
+    bindRange('fx-metal-res', null, () => emitFx()),
+    bindRange('fx-metal-tone', null, () => emitFx()),
+    bindRange('fx-metal-oct', signed, () => emitFx()),
+    bindRange('fx-ring-mix', null, () => emitFx()),
+    bindRange('fx-ring-oct', signed, () => emitFx()),
+    bindRange('fx-delay-mix', null, () => emitFx()),
+    bindRange('fx-delay-time', (v) => `${Math.round(delayTime(v) * 1000)} ms`, () => emitFx()),
+    bindRange('fx-delay-fb', null, () => emitFx()),
+    bindRange('fx-delay-tone', null, () => emitFx()),
+    bindRange('fx-verb-mix', null, () => emitFx()),
+    bindRange('fx-verb-size', (v) => `${verbSize(v).toFixed(1)} s`, () => emitFx()),
+    bindRange('fx-verb-tone', null, () => emitFx()),
+  ];
+  const ringWave = bindSegmented('fx-ring-wave', 'wave', () => emitFx());
+  const num = (id) => Number($(id).value);
+  const readFx = () => ({
+    eq: [0, 1, 2, 3, 4].map((i) => num(`fx-eq${i}`)),
+    metal: { mix: num('fx-metal-mix') / 100, res: num('fx-metal-res') / 100, tone: num('fx-metal-tone') / 100, oct: num('fx-metal-oct') },
+    ring: { mix: num('fx-ring-mix') / 100, oct: num('fx-ring-oct'), wave: ringWave.dataset.value },
+    delay: {
+      mix: num('fx-delay-mix') / 100,
+      time: delayTime(num('fx-delay-time')),
+      fb: num('fx-delay-fb') / 100,
+      toneHz: 600 * (16000 / 600) ** (num('fx-delay-tone') / 100),
+    },
+    reverb: { mix: num('fx-verb-mix') / 100, size: verbSize(num('fx-verb-size')), tone: num('fx-verb-tone') / 100 },
+  });
+  let fxReady = false;
+  const emitFx = () => {
+    if (fxReady) onFx?.(readFx());
+  };
+  // restablecer: todo a como suena sin efectos
+  $('fx-reset').addEventListener('click', () => {
+    fxReady = false;
+    for (const r of fxRanges) {
+      r.input.value = r.input.defaultValue;
+      r.paint();
+    }
+    ringWave.querySelector('[data-wave="sine"]').click();
+    fxReady = true;
+    emitFx();
+  });
+  fxReady = true;
+  const fxNotes = { metal: $('fx-metal-note'), ring: $('fx-ring-note') };
+  const fxNoteLast = { metal: '', ring: '' };
+
   // ── botones
   const pauseBtn = $('pause');
   pauseBtn.addEventListener('click', () => onPause());
@@ -296,6 +354,7 @@ export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush,
       life: lifeFromSlider(Number(life.input.value)),
       volume: Number(volume.input.value) / 100,
       death: readDeath(),
+      fx: readFx(),
       detail: Number(detail.value),
       style: styleGroup.dataset.value,
       look: readLook(),
@@ -338,7 +397,16 @@ export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush,
       document.body.classList.add('has-drawn');
     },
 
-    update(faces, { points, empty, triangles, notes, levels }) {
+    update(faces, { points, empty, triangles, notes, levels, tune }) {
+      // la nota a la que se afinan el metalizador y el anillo (sigue a la cara)
+      if (tune) {
+        for (const k of ['metal', 'ring']) {
+          if (tune[k] !== fxNoteLast[k]) {
+            fxNoteLast[k] = tune[k];
+            fxNotes[k].textContent = tune[k];
+          }
+        }
+      }
       const trisTxt = triangles >= 10000 ? `${(triangles / 1000).toFixed(1)}k` : String(Math.round(triangles));
       if (trisTxt !== lastTris) {
         lastTris = trisTxt;

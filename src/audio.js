@@ -61,6 +61,13 @@
 //     vuelo         cuánto dura cada grano y cuánto recorre en el estéreo
 //     remolino      vibrato y giro en el estéreo de todo el polvo
 //   masa            cuanto más grande la forma, más retumbe grave
+//   efectos         (pestaña sonido) todo pasa por ellos antes del limitador: fondo, trazo
+//                   y muertes. Parten neutros (mezclas en 0, eq plano): suena igual que sin
+//                   ellos. metal: un peine resonante afinado a la cara que se dibuja (o la
+//                   última), que al cambiar de cara se funde en otro, nunca se desliza ·
+//                   anillo: modulación en anillo, también afinada a la cara · delay de ida
+//                   y vuelta en el estéreo, con su repetición algo saturada · reverb propia
+//                   · eq de cinco bandas al final, que da forma a todo
 //
 //   compuerta       al final de todo: solo hay sonido si hay forma o partículas a la vista
 //                   (el trazo mientras se dibuja va aparte).
@@ -89,6 +96,12 @@ const CORO_REG = [55, 82, 110, 147]; // registro de la raíz por cara: I la más
 // lleva una frecuencia a la octava [lo, 2·lo) (conserva la nota de la cara)
 const fold = (f, lo) => {
   while (f >= 2 * lo) f /= 2;
+  while (f < lo) f *= 2;
+  return f;
+};
+// lo mismo en tres octavas [lo, 8·lo): las notas de las caras caben tal cual
+const fold3 = (f, lo) => {
+  while (f >= 8 * lo) f /= 2;
   while (f < lo) f *= 2;
   return f;
 };
@@ -143,6 +156,74 @@ class RaCrusher extends AudioWorkletProcessor {
   }
 }
 registerProcessor('ra-crusher', RaCrusher);
+
+// metalizador: un peine resonante (con un paso bajo en su lazo) afinado a una nota. Al
+// cambiar de nota, otro peine toma la nueva y los dos se funden (sin deslizar el tono)
+class RaMetal extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [
+      { name: 'feedback', defaultValue: 0.85, minValue: 0, maxValue: 0.985 },
+      { name: 'damp', defaultValue: 0.4, minValue: 0, maxValue: 0.95 },
+    ];
+  }
+  constructor() {
+    super();
+    this.N = 8192;
+    this.buf = [0, 1].map(() => [new Float32Array(this.N), new Float32Array(this.N)]);
+    this.lp = [[0, 0], [0, 0]];
+    this.len = [sampleRate / 220, sampleRate / 220];
+    this.cur = 0;
+    this.fade = 1;
+    this.w = 0;
+    this.port.onmessage = (e) => {
+      const L = Math.min(this.N - 2, Math.max(2, sampleRate / e.data.freq));
+      if (Math.abs(L - this.len[this.cur]) < 0.01) return;
+      const next = 1 - this.cur;
+      this.len[next] = L;
+      this.buf[next][0].fill(0);
+      this.buf[next][1].fill(0);
+      this.lp[next] = [0, 0];
+      this.cur = next;
+      this.fade = 0;
+    };
+  }
+  process(inputs, outputs, params) {
+    const input = inputs[0];
+    const output = outputs[0];
+    const fb = params.feedback[0];
+    const a = 1 - params.damp[0];
+    const norm = Math.sqrt(1 - fb * fb * 0.9); // la resonancia no cambia el nivel (en ruido)
+    const N = this.N;
+    const step = 1 / (0.05 * sampleRate); // fundido de 50 ms entre peines
+    const n = output[0].length;
+    for (let i = 0; i < n; i++) {
+      const w = (this.w + i) % N;
+      const gIn = this.fade;
+      for (let c = 0; c < output.length; c++) {
+        const x = input.length ? (input[c] || input[0])[i] : 0;
+        let o = 0;
+        for (let k = 0; k < 2; k++) {
+          const g = k === this.cur ? gIn : 1 - gIn;
+          if (g <= 0) continue;
+          const b = this.buf[k][c];
+          const r = w - this.len[k] + N;
+          const i0 = Math.floor(r);
+          const f = r - i0;
+          const d = b[i0 % N] * (1 - f) + b[(i0 + 1) % N] * f;
+          this.lp[k][c] += a * (d - this.lp[k][c]);
+          const y = x + fb * this.lp[k][c];
+          b[w] = y;
+          o += g * y;
+        }
+        output[c][i] = o * norm;
+      }
+      if (this.fade < 1) this.fade = Math.min(1, this.fade + step);
+    }
+    this.w = (this.w + n) % N;
+    return true;
+  }
+}
+registerProcessor('ra-metal', RaMetal);
 `;
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -185,6 +266,10 @@ export class SoundEngine {
     this.strokeV = 0;
     this._grainBudget = 0;
     this._boomBudget = 0;
+    this._fxFace = -1; // la cara a la que se afinan los efectos (la que se dibuja, o la última)
+    this._fxNote = 0;
+    this.fxTune = null; // { metal, ring }: nombres de nota, para la interfaz
+    this.fxParams = null;
     this._last = new Map();
     this._updateNotes();
   }
@@ -212,7 +297,9 @@ export class SoundEngine {
       await ctx.audioWorklet.addModule(url);
       crusher = new AudioWorkletNode(ctx, 'ra-crusher', { outputChannelCount: [2] });
       this.brushCrush = new AudioWorkletNode(ctx, 'ra-crusher', { outputChannelCount: [2] });
+      this.metalNode = new AudioWorkletNode(ctx, 'ra-metal', { outputChannelCount: [2] });
     } catch {
+      this.metalNode = null;
       crusher = null; // sin worklet: sin bitcrusher
       this.brushCrush = null;
     }
@@ -503,7 +590,11 @@ export class SoundEngine {
     this._buf = new Float32Array(this.analyser.fftSize);
     const trim = g(2);
     this.gate = g(0);
-    this.master.connect(this.gate).connect(trim).connect(limiter).connect(this.analyser).connect(ctx.destination);
+    // efectos (pestaña sonido): fondo y trazo pasan por ellos antes del limitador
+    const fxIn = g(1);
+    this.master.connect(this.gate).connect(fxIn);
+    this._buildFx(ctx, fxIn, g, bq).connect(trim);
+    trim.connect(limiter).connect(this.analyser).connect(ctx.destination);
 
     // el trazo entra después de la compuerta (con su propio volumen); su reverb sí pasa
     // por ella: el espacio aparece cuando hay forma
@@ -515,7 +606,7 @@ export class SoundEngine {
     this.brushDirect = g(1);
     this.brushToStyle = g(0);
     brushChain.connect(g(0.5)).connect(this.brush.pan);
-    this.brush.pan.connect(this.brushDirect).connect(this.brushVol).connect(trim);
+    this.brush.pan.connect(this.brushDirect).connect(this.brushVol).connect(fxIn);
     this.brush.pan.connect(this.brushToStyle).connect(styleIn);
 
     // ── LFO del giro
@@ -533,6 +624,7 @@ export class SoundEngine {
 
     this.ready = true;
     this._applyAll();
+    this._applyFx();
     this._setVerb(true);
     this._glide(this.master.gain, this.enabled ? this.volume : 0, 1.2); // entra despacio
     this._glide(this.brushVol.gain, this.enabled ? this.volume : 0, 0.05);
@@ -554,6 +646,12 @@ export class SoundEngine {
       this._glide(this.master.gain, v, 0.08);
       this._glide(this.brushVol.gain, v, 0.08);
     }
+  }
+
+  // efectos de la pestaña sonido (ver ui.readFx)
+  setFx(p) {
+    this.fxParams = p;
+    if (this.ready) this._applyFx();
   }
 
   setForm({ style, detail, look }) {
@@ -1183,6 +1281,13 @@ export class SoundEngine {
       }
     }
     env(this.coro.gain, cristal ? p * (0.15 + (s.active ? 0.4 + 1.8 * v : 0)) : 0, 1.6, 0.04);
+    // efectos afinados a la forma: la nota de la cara que se dibuja (o la última)
+    if (s.active) this._fxFace = s.face;
+    const fxNote = this._fxFace >= 0 ? fold3(this._bandFreq(this._fxFace), 110) : fold3(this.f0 * 2, 110);
+    if (fxNote !== this._fxNote) {
+      this._fxNote = fxNote;
+      this._tuneFx();
+    }
     const crackleRate = 0.35 + 1.4 * Math.min(1, branches / 1500); // coral: más ramas, más crepitar
     env(this.crackle.playbackRate, crackleRate * (1 + 2.5 * v), 0.5);          // y el trazo lo acelera
     env(this.crackleDepth.gain, 2.4 * (1 + 1.2 * v), 0.5);                       // y lo espesa
@@ -1218,6 +1323,145 @@ export class SoundEngine {
     if (last !== undefined && Math.abs(last - value) < 1e-4 * (1 + Math.abs(value))) return;
     this._last.set(param, value);
     param.setTargetAtTime(value, this.ctx.currentTime, tau);
+  }
+
+  // la cadena de efectos: metal → anillo → delay → reverb → eq. Devuelve su salida
+  _buildFx(ctx, input, g, bq) {
+    const fx = (this.fx = {});
+    // metal: inserto con mezcla (seco/mojado a potencia constante)
+    const metalOut = g(1);
+    fx.metalDry = g(1);
+    fx.metalWet = g(0);
+    input.connect(fx.metalDry).connect(metalOut);
+    if (this.metalNode) input.connect(this.metalNode).connect(fx.metalWet).connect(metalOut);
+    // anillo: la señal por una portadora (una ganancia que oscila entre -1 y 1)
+    const ringOut = g(1);
+    fx.ringDry = g(1);
+    fx.ringWet = g(0);
+    fx.ringVca = g(0);
+    fx.ringOsc = ctx.createOscillator();
+    fx.ringOsc.frequency.value = 220;
+    fx.ringOsc.connect(fx.ringVca.gain);
+    fx.ringOsc.start();
+    metalOut.connect(fx.ringDry).connect(ringOut);
+    metalOut.connect(fx.ringVca).connect(fx.ringWet).connect(ringOut);
+    // delay de ida y vuelta: izquierda, derecha, y la repetición (filtrada y algo
+    // saturada) vuelve a la izquierda
+    const delayOut = g(1);
+    ringOut.connect(delayOut);
+    const mono = g(1);
+    mono.channelCount = 1;
+    mono.channelCountMode = 'explicit';
+    fx.dL = ctx.createDelay(2);
+    fx.dR = ctx.createDelay(2);
+    fx.dL.delayTime.value = fx.dR.delayTime.value = 0.32;
+    fx.delayFb = g(0.4);
+    fx.delayTone = bq('lowpass', 4300, 0.5);
+    const sat = ctx.createWaveShaper();
+    {
+      const curve = new Float32Array(1024);
+      for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh(((i / (curve.length - 1)) * 2 - 1) * 1.5);
+      sat.curve = curve;
+    }
+    ringOut.connect(mono).connect(fx.dL);
+    fx.dL.connect(fx.dR);
+    fx.dR.connect(fx.delayFb).connect(fx.delayTone).connect(sat).connect(fx.dL);
+    const merge = ctx.createChannelMerger(2);
+    fx.dL.connect(merge, 0, 0);
+    fx.dR.connect(merge, 0, 1);
+    fx.delayWet = g(0);
+    merge.connect(fx.delayWet).connect(delayOut);
+    // reverb propia (su respuesta se genera sólo si se usa)
+    const verbOut = g(1);
+    delayOut.connect(verbOut);
+    fx.verb = ctx.createConvolver();
+    fx.verbWet = g(0);
+    delayOut.connect(fx.verb).connect(fx.verbWet).connect(verbOut);
+    // eq al final: da forma a todo
+    const bands = [['lowshelf', 90, 0.7], ['peaking', 300, 0.9], ['peaking', 1000, 0.9], ['peaking', 3500, 0.9], ['highshelf', 9000, 0.7]];
+    fx.eq = bands.map(([type, f, q]) => bq(type, f, q, 0));
+    let node = verbOut;
+    for (const b of fx.eq) node = node.connect(b);
+    fx.in = input;
+    fx.out = node;
+    return node;
+  }
+
+  _applyFx() {
+    const fx = this.fx;
+    const p = this.fxParams;
+    if (!fx || !p) return;
+    const t = 0.03;
+    const ep = (m) => [Math.cos((m * Math.PI) / 2), Math.sin((m * Math.PI) / 2)];
+    let [dry, wet] = ep(p.metal.mix);
+    this._glide(fx.metalDry.gain, dry, t);
+    this._glide(fx.metalWet.gain, this.metalNode ? wet : 0, t);
+    if (this.metalNode) {
+      this._glide(this.metalNode.parameters.get('feedback'), 0.6 + 0.385 * p.metal.res, t);
+      this._glide(this.metalNode.parameters.get('damp'), 0.9 * (1 - p.metal.tone), t);
+    }
+    [dry, wet] = ep(p.ring.mix);
+    if (fx.ringOsc.type !== p.ring.wave) fx.ringOsc.type = p.ring.wave;
+    const ringComp = { sine: 1.41, square: 1, sawtooth: 1.5 }[p.ring.wave] || 1;
+    this._glide(fx.ringDry.gain, dry, t);
+    this._glide(fx.ringWet.gain, wet * ringComp, t);
+    this._glide(fx.delayWet.gain, p.delay.mix, t);
+    this._glide(fx.dL.delayTime, p.delay.time, 0.06);
+    this._glide(fx.dR.delayTime, p.delay.time, 0.06);
+    this._glide(fx.delayFb.gain, p.delay.fb * 0.95, t);
+    this._glide(fx.delayTone.frequency, p.delay.toneHz, t);
+    this._glide(fx.verbWet.gain, p.reverb.mix, t);
+    this._fxVerb();
+    p.eq.forEach((db, i) => this._glide(fx.eq[i].gain, db, t));
+    this._tuneFx(true);
+  }
+
+  // metal y anillo: la nota de la cara por su octava (al cambiar, salto, no deslizamiento)
+  _tuneFx(force = false) {
+    const fx = this.fx;
+    const p = this.fxParams;
+    if (!fx || !p) return;
+    if (!this._fxNote) this._fxNote = fold3(this.f0 * 2, 110);
+    const mf = this._fxNote * 2 ** p.metal.oct;
+    const rf = this._fxNote * 2 ** p.ring.oct;
+    if (force || mf !== this._metalF) {
+      this._metalF = mf;
+      this.metalNode?.port.postMessage({ freq: mf });
+    }
+    if (force || rf !== this._ringF) {
+      this._ringF = rf;
+      fx.ringOsc.frequency.setTargetAtTime(rf, this.ctx.currentTime, 0.008);
+    }
+    this.fxTune = { metal: noteName(mf), ring: noteName(rf) };
+  }
+
+  // la reverb de los efectos: su respuesta se rehace al cambiar tamaño o tono (sin mezcla,
+  // no se hace: no gasta)
+  _fxVerb() {
+    const p = this.fxParams.reverb;
+    if (p.mix <= 0) return;
+    const key = `${p.size.toFixed(2)}|${p.tone.toFixed(2)}`;
+    if (key === this._fxVerbKey) return;
+    clearTimeout(this._fxVerbTimer);
+    this._fxVerbTimer = setTimeout(() => {
+      this._fxVerbKey = key;
+      const sr = this.ctx.sampleRate;
+      const len = Math.floor(sr * Math.min(11, p.size * 1.1));
+      const pre = Math.floor(sr * 0.012);
+      const buf = this.ctx.createBuffer(2, len + pre, sr);
+      const bright = 0.12 + 0.85 * p.tone;
+      for (let c = 0; c < 2; c++) {
+        const d = buf.getChannelData(c);
+        let lp = 0;
+        for (let i = 0; i < len; i++) {
+          const tt = i / sr;
+          // la cola se oscurece con el tiempo; más tono, más brillante
+          lp += (bright * Math.exp(-tt / (p.size * 0.6)) + 0.03) * (Math.random() * 2 - 1 - lp);
+          d[pre + i] = lp * Math.exp((-6.9 * tt) / p.size);
+        }
+      }
+      this.fx.verb.buffer = buf;
+    }, this._fxVerbKey ? 200 : 0);
   }
 
   // afina un juego del coro al acorde de una cara (sin cara, a la nota del fondo)
