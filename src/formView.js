@@ -7,11 +7,14 @@ import { damp } from './motion.js';
 
 const GUIDES_S = 0.45; // transición de las guías (s)
 const INK_S = 0.3;     // aparición de los trazos (s)
+const ZOOM = 2;        // cuánto se acerca a la forma con el trazo violento
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 // Vista solo-forma: la misma forma que crece dentro de la pirámide, sin la pirámide.
 // Capas (teclas S y W): 0 solo la forma · 1 también la pirámide, los arcos de las luces
 // y las luces (el encuadre pasa de la forma a la pirámide entera) · 2 también los trazos.
+// Zoom (0..1, setZoom): mientras el trazo suena violento se acerca a la forma; entra
+// rápido y vuelve suave cuando pasa.
 // El giro es compartido: la orientación viene de fuera (la de la pirámide), y al
 // arrastrar aquí se gira lo mismo que en la pantalla de control.
 // Se encuadra sola: sigue el centro y el tamaño de la forma con amortiguación.
@@ -54,6 +57,8 @@ export class FormView {
     this.guidesOn = false;
     this.guidesT = 0; // avance lineal de la transición (0 ocultas … 1 visibles)
     this.inkT = 0;
+    this.zoom = 0;
+    this.zoomK = 0; // 0 encuadre normal … 1 cerca de la forma
 
     // polvo de lo que se desprende (en el mundo: no gira con la forma)
     this.dust = new Dust({ size: 2.2 });
@@ -91,6 +96,10 @@ export class FormView {
     this.level = level;
     this.guidesOn = level >= 1;
     this.container.classList.toggle('has-guides', this.guidesOn);
+  }
+
+  setZoom(k) {
+    this.zoom = k;
   }
 
   // distancia de cámara para que entre una esfera de ese radio
@@ -153,6 +162,14 @@ export class FormView {
     const inkStep = Math.max(0, dt) / INK_S;
     this.inkT = this.level >= 2 ? Math.min(1, this.inkT + inkStep) : Math.max(0, this.inkT - inkStep);
     this.frame.setInkOpacity(this.inkT * (2 - this.inkT)); // ease-out
+    // zoom a la forma (solo si hay forma)
+    const zoomTarget = b.empty ? 0 : this.zoom;
+    this.zoomK = damp(this.zoomK, zoomTarget, zoomTarget > this.zoomK ? 5 : 1.4, Math.max(0, dt));
+    if (this.zoomK > 1e-4) {
+      const z = this.zoomK;
+      this.center.lerp(this.formCenter, z);
+      this.distance += (this.formDistance / ZOOM - this.distance) * z;
+    }
     if (Math.abs(this.guides.visibility - g) > 1e-4) this.guides.setVisibility(g);
     this.guides.group.visible = g > 0.001;
 

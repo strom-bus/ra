@@ -36,6 +36,7 @@ const sync = createSync((msg) => {
         ...formState(),
         lights,
         level: viewLevel,
+        zoom: lastZoom,
       });
       break;
     // capa elegida desde la otra ventana
@@ -301,6 +302,12 @@ function deathPieces(killed) {
 }
 
 // ── bucle
+// violencia del trazo → zoom: un trazo tranquilo no acerca; uno saturado, del todo
+const zoomOf = (v) => {
+  const k = Math.min(1, Math.max(0, (v - 0.25) / 0.55));
+  return k * k * (3 - 2 * k);
+};
+let lastZoom = 0;
 let last = performance.now();
 function frame(now) {
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); // el primer cuadro puede llegar con hora anterior
@@ -340,6 +347,13 @@ function frame(now) {
     branches: field.style === 'coral' ? field.coral.living : 0,
     particles: stage.dust.cloud(now),
   });
+  // zoom a la forma mientras el trazo suena violento (también en la otra ventana)
+  const zoom = Math.round(zoomOf(sound.violence) * 20) / 20;
+  if (zoom !== lastZoom) {
+    lastZoom = zoom;
+    formView.setZoom(zoom);
+    sync.post({ type: 'zoom', k: zoom });
+  }
   ui.update(stage.faceStates, {
     points: field.count,
     triangles: field.triangles,

@@ -92,9 +92,13 @@ const sync = createSync((msg) => {
       ink.load(msg.ink, now);
       inkStroke = null;
       if (msg.level !== undefined) view.setLevel(msg.level);
+      if (msg.zoom !== undefined) view.setZoom(msg.zoom);
       break;
     case 'level':
       view.setLevel(msg.level);
+      break;
+    case 'zoom':
+      view.setZoom(msg.k);
       break;
     case 'form':
       applyForm(msg);

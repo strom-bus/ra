@@ -46,6 +46,8 @@
 //                   partículas visibles y su paneo a dónde están
 //
 // level (0..1) es la amplitud de salida: la forma la usa para "respirar".
+// violence (0..1): cuán violento suena el trazo (velocidad, saturación, latigazos); las
+// vistas de la forma se acercan a ella mientras dura.
 
 const NOTE_NAMES = ['do', 'do#', 're', 're#', 'mi', 'fa', 'fa#', 'sol', 'sol#', 'la', 'la#', 'si'];
 const PENTA = [0, 2, 4, 7, 9];
@@ -127,6 +129,8 @@ export class SoundEngine {
     this._stroke = { active: false, face: 0, speed: 0, u: 0.5, pressure: 0.5, width: 14, t: 0, anchor: null, dir: null };
     this._lastBrush = 0;
     this._lastCrack = 0;
+    this.violence = 0;
+    this._violHold = 0;
     this._grainBudget = 0;
     this._last = new Map();
     this._updateNotes();
@@ -520,6 +524,8 @@ export class SoundEngine {
     const now = ctx.currentTime;
     if (now - this._lastCrack < 0.04) return;
     this._lastCrack = now;
+    this.violence = Math.max(this.violence, 0.55 + 0.45 * k);
+    this._violHold = now + 0.5;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf;
     const f = ctx.createBiquadFilter();
@@ -695,6 +701,15 @@ export class SoundEngine {
     this._lastBrush = brushTarget;
     this._glide(this.brushDrive.gain, 1 + 22 * v, 0.02);
     this._glide(this.brush.pan.pan, (s.u - 0.5) * 1.4, 0.03);
+    // violencia: sigue a la saturación del trazo al instante; se sostiene medio segundo
+    // y después cae suave
+    const viol = s.active && this.enabled ? v : 0;
+    if (viol >= this.violence) {
+      this.violence = viol;
+      this._violHold = nowT + 0.5;
+    } else if (nowT > this._violHold) {
+      this.violence += (viol - this.violence) * (1 - Math.exp(-Math.min(0.25, Math.max(0, frameGap)) / 0.3));
+    }
 
     // masa: el fondo aparece con la forma y se va con ella
     const p = mass > 0.05 ? 1 - Math.exp(-mass / 30) : 0;
