@@ -938,6 +938,51 @@ export class SoundEngine {
     h.src.onended = () => setTimeout(() => out.disconnect(), 300);
   }
 
+  // Una rama que se quiebra: seca y explosiva. Un estallido de ruido ancho que ataca de
+  // golpe, un cuerpo corto y apagado (más grave cuanto más gruesa la rama) y astillas
+  // apretadas justo detrás. Todo dura unos 50 ms y casi no tiene reverb.
+  _snap({ at, size, pan, level = 1 }) {
+    const ctx = this.ctx;
+    const out = ctx.createStereoPanner();
+    out.pan.value = pan;
+    out.connect(this.snapBus);
+    const amp = SNAP_LEVEL * level;
+    let last = null;
+    let lastEnd = 0;
+    const hit = (t, a, type, f, Q, decay) => {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const fl = ctx.createBiquadFilter();
+      fl.type = type;
+      fl.frequency.value = f;
+      fl.Q.value = Q;
+      const G = ctx.createGain();
+      const peak = type === 'bandpass' ? (a * Math.sqrt(Q)) / 1.5 : a;
+      G.gain.setValueAtTime(0, t);
+      G.gain.linearRampToValueAtTime(peak, t + 0.0004); // ataque instantáneo
+      G.gain.setTargetAtTime(0, t + 0.0005, decay);
+      src.connect(fl).connect(G).connect(out);
+      const len = decay * 7 + 0.01;
+      src.start(t, Math.random() * 3.5, len);
+      if (t + len > lastEnd) {
+        lastEnd = t + len;
+        last = src;
+      }
+    };
+    // el estallido: ruido ancho
+    hit(at, amp, 'highpass', 600 + 500 * (1 - size), 0.7, 0.005 + 0.004 * size);
+    // el cuerpo: corto, sin resonar
+    const body = (720 - 400 * size) * (0.9 + Math.random() * 0.2);
+    hit(at, amp * 0.8, 'bandpass', body, 2.5, 0.01 + 0.012 * size);
+    hit(at + 0.001, amp * 0.45, 'bandpass', body * 2.4, 3, 0.007 + 0.006 * size);
+    // astillas, apretadas detrás del estallido
+    const splinters = 3 + Math.floor(Math.random() * 3);
+    for (let k = 0; k < splinters; k++) {
+      hit(at + 0.005 + Math.random() * 0.04, amp * (0.35 - k * 0.05), 'bandpass', 2000 + Math.random() * 3500, 2.5, 0.0015 + Math.random() * 0.002);
+    }
+    if (last) last.onended = () => out.disconnect();
+  }
+
   // un grano de ruido afinado; su envolvente, su tono y su paneo siguen al polvo
   _grain({ at, f, Q, amp, attack, tail, flight, pan, mode }) {
     const ctx = this.ctx;
