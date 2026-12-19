@@ -37,10 +37,13 @@
 //                   su tamaño: las ramitas de la punta (la rama adelgaza), un tic tenue y
 //                   afinado; una rama que desaparece, un quiebre seco y explosivo (estallido,
 //                   cuerpo corto, astillas) con su cola de reverb
-//                   cristal: cada trozo revienta como una explosión a lo lejos, todo ruido:
-//                   un golpe grave (afinado a su cara), un retumbe que se oscurece, ecos que
-//                   rebotan y escombros apagados; sin agudos y con mucha reverb. Los grandes,
-//                   más graves, largos y con más ecos; los granos sueltos, un estallido chico
+//                   cristal: cada trozo revienta como una explosión a lo lejos, todo ruido y
+//                   afinada a su cara, y nunca dos iguales: lejana (golpe, retumbe, ecos),
+//                   golpe (cañonazo hondo con ecos de cañón), trueno (estalla y rueda),
+//                   derrumbe (estalla y caen escombros), cadena (varias encadenadas). Cada
+//                   una a su distancia (cerca: seca y con crack; lejos: oscura, blanda,
+//                   mojada) y con su intensidad (a veces, una enorme). Los trozos grandes,
+//                   más dramáticas; los granos sueltos, un estallido chico
 //   detalle         al máximo, limpio; al bajar entra un oscilador y un bitcrusher
 //   giro X, Y, Z    LFO: barrido del filtro paso bajo · autopan · vibrato de las bandas
 //   luz A / luz B   Leslie de dos rotores: A es la bocina (agudos), B el tambor (graves).
@@ -78,7 +81,7 @@ const ROLE_MUL = { arriba: 2, lado: 1, abajo: 0.5 };
 const MAX_ROT = 0.6; // rad/s del giro con el deslizador al 100
 const GRAIN_RATIOS = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2]; // grados pentatónicos sobre la nota de la cara
 const SNAP_LEVEL = 0.5; // nivel del quiebre de las ramas del coral
-const GLASS_LEVEL = 0.45; // nivel de la explosión lejana del cristal
+const GLASS_LEVEL = 0.55; // nivel de la explosión lejana del cristal
 // el coro del cristal: razón sobre la raíz de la cara, nivel, Q (raíz grave, quinta, octavas)
 const CORO = [[0.5, 1, 40], [1, 0.9, 50], [1.5, 0.7, 60], [2, 0.6, 70], [3, 0.45, 80], [4, 0.35, 90], [6, 0.25, 100], [8, 0.2, 110]];
 const CORO_K = 18; // compensa lo poco que deja pasar un filtro tan fino
@@ -800,52 +803,126 @@ export class SoundEngine {
     return { src, end: t + len };
   }
 
-  // Explosión a lo lejos, sólo ruido: el golpe grave (afinado a la cara, el ataque algo
-  // romo: viene de lejos), un retumbe que se oscurece, ecos que rebotan en el entorno
-  // (más tarde, más graves, de cualquier lado) y escombros apagados.
-  _boom({ at, big, hz, pan, amp }) {
+  // Explosión a lo lejos, sólo ruido, afinada a la cara (hz: su nota en 50–100 Hz).
+  // Cada una con su tipo, su distancia y su intensidad: nunca dos iguales.
+  _boom({ at, big, hz, pan, amp, type }) {
     const ctx = this.ctx;
-    const out = ctx.createStereoPanner();
-    out.pan.value = pan;
-    out.connect(this.glassBus);
-    const nodes = [out];
+    const R = Math.random;
+    const nodes = [];
     let last = null;
     const keep = (h) => {
       if (!last || h.end > last.end) last = h;
     };
-    // el golpe
-    keep(this._noiseHit(out, at, {
-      a: amp, type: 'lowpass', from: hz * 3, to: hz * 1.2, sweep: 0.08, Q: 1.1,
-      attack: 0.008 + 0.01 * big, decay: 0.12 + 0.3 * big,
-    }));
-    // el retumbe: se oscurece mientras dura
-    keep(this._noiseHit(out, at + 0.004, {
-      a: amp * 0.55, type: 'lowpass', from: 700 + 900 * big, to: 140, sweep: 0.12 + 0.25 * big, Q: 0.7,
-      attack: 0.018, decay: 0.2 + 0.55 * big,
-    }));
-    // los ecos
-    const echoes = 1 + Math.round(3 * big);
-    let t = at;
-    for (let k = 0; k < echoes; k++) {
-      t += 0.07 + Math.random() * (0.08 + 0.18 * big);
-      const sp = ctx.createStereoPanner();
-      sp.pan.value = Math.max(-1, Math.min(1, pan * 0.4 + (Math.random() - 0.5) * 1.4));
-      sp.connect(this.glassBus);
-      nodes.push(sp);
-      keep(this._noiseHit(sp, t, {
-        a: amp * 0.5 * 0.68 ** k, type: 'lowpass', from: (hz * 4 + 300) * 0.8 ** k, to: hz * 1.5, sweep: 0.1, Q: 0.9,
-        attack: 0.02 + 0.01 * k, decay: 0.12 + 0.25 * big,
-      }));
+    // el tipo: los trozos grandes, más dramáticos; no dos seguidas iguales
+    if (!type) {
+      const kinds = big < 0.45
+        ? [['lejana', 3], ['golpe', 3], ['trueno', 1], ['cadena', 1]]
+        : [['lejana', 1], ['golpe', 2], ['trueno', 3], ['derrumbe', 3], ['cadena', 2]];
+      for (let tries = 0; tries < 3 && (!type || type === this._lastBoom); tries++) {
+        let x = R() * kinds.reduce((t, [, w]) => t + w, 0);
+        type = kinds.find(([, w]) => (x -= w) < 0)[0];
+      }
     }
-    // los escombros: crepitar apagado
-    const bits = 3 + Math.round(6 * big);
-    for (let k = 0; k < bits; k++) {
-      keep(this._noiseHit(out, at + 0.01 + Math.random() * (0.12 + 0.3 * big), {
-        a: amp * 0.22 * (0.5 + Math.random() * 0.5), type: 'bandpass', from: 500 + Math.random() * 1100, Q: 1.5,
-        attack: 0.001, decay: 0.003 + Math.random() * 0.008,
-      }));
+    this._lastBoom = type;
+    // la distancia: lejos, más oscura, más blanda y más mojada
+    const far = R();
+    const dark = 1 - 0.5 * far;
+    const soft = 1 + 1.5 * far;
+    // la intensidad: varía mucho; a veces, una enorme (más fuerte y más larga)
+    const huge = R() < 0.15 + 0.15 * big;
+    const a = amp * 2 ** ((R() - 0.5) * 1.6) * (huge ? 1.7 : 1) * (1.15 - 0.3 * far);
+    const L = (0.7 + 0.7 * big) * (huge ? 1.6 : 1);
+    const place = (p) => {
+      const sp = ctx.createStereoPanner();
+      sp.pan.value = Math.max(-1, Math.min(1, p));
+      sp.connect(this.glassBus);
+      const w = ctx.createGain();
+      w.gain.value = 0.15 + 0.9 * far;
+      sp.connect(w).connect(this.wet);
+      nodes.push(sp, w);
+      return sp;
+    };
+    const out = place(pan);
+    const wide = () => place(pan * 0.4 + (R() - 0.5) * 1.6);
+    // las piezas (un ruido muy grave deja pasar poco: se compensa, para que el golpe pese)
+    const lp = (dest, t, lv, f, attack, decay, Q = 0.9) =>
+      keep(this._noiseHit(dest, t, { a: lv * Math.min(3, Math.sqrt(500 / f)), type: 'lowpass', from: f, Q, attack, decay }));
+    const crack = (t, lv) => lp(out, t, lv, 2300 * dark, 0.001 * soft, 0.008 + 0.01 * big, 0.7);
+    const core = (t, lv, dest = out) => lp(dest, t, lv, hz * 2.6 * dark, 0.006 * soft + 0.006 * big, (0.12 + 0.3 * big) * L, 1.1);
+    const sub = (t, lv) => lp(out, t, lv, hz * 0.9, 0.02 * soft, (0.3 + 0.5 * big) * L, 1.3);
+    const rumble = (t, lv, len = 1) => lp(out, t, lv, (350 + 400 * big) * dark, 0.03 * soft, (0.22 + 0.5 * big) * L * len, 0.7);
+    const debris = (t0, n, span, lv, fade = 0) => {
+      for (let k = 0; k < n; k++) {
+        const u = R() ** (1 + fade);
+        keep(this._noiseHit(out, t0 + u * span, {
+          a: lv * (1 - fade * 0.7 * u) * (0.5 + R() * 0.5), type: 'bandpass', from: (400 + R() * 1200) * dark, Q: 1.5,
+          attack: 0.001, decay: 0.003 + R() * 0.009,
+        }));
+      }
+    };
+    const echoes = (t0, n, gap, lv) => {
+      let t = t0;
+      for (let k = 0; k < n; k++) {
+        t += gap * (0.6 + R() * 0.8);
+        lp(wide(), t, lv * 0.65 ** k, (hz * 4 + 250) * dark * 0.85 ** k, 0.02 * soft + 0.01 * k, (0.12 + 0.25 * big) * L, 0.9);
+      }
+    };
+    switch (type) {
+      case 'golpe': // un cañonazo hondo; sus ecos, lejos y separados, como en un cañón
+        sub(at, a);
+        core(at, a * 0.7);
+        rumble(at + 0.01, a * 0.3);
+        echoes(at, 1 + Math.round(R() + big), 0.25 + 0.3 * R(), a * 0.4);
+        debris(at + 0.01, 2 + Math.round(2 * big), 0.15, a * 0.15);
+        break;
+      case 'trueno': { // estalla y rueda: retumbos irregulares que crecen y se van
+        if (far < 0.6) crack(at, a * 0.5);
+        core(at, a * 0.8);
+        sub(at, a * 0.5);
+        const n = 6 + Math.round(10 * big * (huge ? 1.5 : 1));
+        const span = (0.7 + 1.6 * big) * L;
+        let t = 0;
+        for (let k = 0; k < n; k++) {
+          t += (span / n) * (0.3 + R() * 1.4);
+          const x = Math.min(1, t / span);
+          const swell = Math.sin(Math.PI * Math.min(1, x ** 0.6)) * 0.8 + 0.2;
+          lp(wide(), at + 0.03 + t, a * 0.45 * swell * (0.6 + R() * 0.4), (150 + R() * 350) * dark, 0.03 + 0.05 * R(), 0.08 + 0.2 * R(), 0.8);
+        }
+        break;
+      }
+      case 'derrumbe': // estalla y caen los escombros, cada vez menos
+        if (far < 0.5) crack(at, a * 0.4);
+        core(at, a * 0.8);
+        rumble(at + 0.01, a * 0.45, 1.6);
+        debris(at + 0.01, 15 + Math.round(25 * big * (huge ? 1.4 : 1)), (0.5 + 1.1 * big) * L, a * 0.4, 1.5);
+        break;
+      case 'cadena': { // varias encadenadas, cada una a su fuerza; la última, la más grande
+        const n = 2 + Math.round(R() * (1 + 1.5 * big));
+        let t = at;
+        let p = pan;
+        for (let k = 0; k < n; k++) {
+          const lv = k === n - 1 ? 1 : 0.35 + 0.5 * R();
+          p = Math.max(-0.9, Math.min(0.9, p + (R() - 0.5) * 0.6));
+          const dest = place(p);
+          core(t, a * lv, dest);
+          debris(t + 0.005, 2 + Math.round(3 * lv), 0.12, a * 0.2 * lv);
+          if (k === n - 1) {
+            sub(t, a * 0.6);
+            rumble(t + 0.01, a * 0.4);
+          }
+          t += 0.08 + R() * 0.3;
+        }
+        break;
+      }
+      default: // lejana: golpe, retumbe, ecos que rebotan y escombros apagados
+        if (far < 0.4) crack(at, a * 0.35);
+        core(at, a);
+        rumble(at + 0.004, a * 0.55);
+        echoes(at, 1 + Math.round(3 * big), 0.07 + 0.15 * big, a * 0.5);
+        debris(at + 0.01, 3 + Math.round(6 * big), 0.12 + 0.3 * big, a * 0.22);
     }
     if (last) last.src.onended = () => setTimeout(() => nodes.forEach((n) => n.disconnect()), 300);
+    return type;
   }
 
   // un estallido chico y lejano (granos sueltos, o cuando no alcanzan las explosiones)
@@ -854,8 +931,9 @@ export class SoundEngine {
     out.pan.value = pan;
     out.connect(this.glassBus);
     const h = this._noiseHit(out, at, {
-      a: GLASS_LEVEL * 0.9 * k, type: 'lowpass', from: hz * 6 + 200, to: hz * 2, sweep: 0.04, Q: 0.9,
-      attack: 0.006, decay: 0.05 + 0.05 * k,
+      a: GLASS_LEVEL * 0.9 * k * 2 ** ((Math.random() - 0.5) * 1.4), type: 'lowpass',
+      from: (hz * 6 + 200) * (0.6 + 0.8 * Math.random()), Q: 0.9,
+      attack: 0.003 + 0.008 * Math.random(), decay: (0.05 + 0.05 * k) * (0.6 + 0.9 * Math.random()),
     });
     h.src.onended = () => setTimeout(() => out.disconnect(), 300);
   }
