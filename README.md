@@ -53,6 +53,7 @@ Cada control cambia la imagen y el sonido a la vez. Este cuadro dice qué hace c
 | forma | tono | El color de la forma | La nota base (escala pentatónica). Las cuatro caras se afinan a partir de ella |
 | forma | saturación | Cuánto color tiene | La resonancia de las caras (de soplo a nota) y la distorsión |
 | forma | opacidad | La transparencia | La reverb: cuanto más transparente, más reverb |
+| forma | respiración | En orgánico, la superficie se mueve y se hincha con el volumen. Se puede apagar | No cambia el sonido: es la imagen la que sigue al sonido |
 | giro | eje x | Velocidad de giro en X | Barrido del filtro |
 | giro | eje y | Velocidad de giro en Y | Vaivén entre izquierda y derecha |
 | giro | eje z | Velocidad de giro en Z | Vibrato |

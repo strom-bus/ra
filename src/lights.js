@@ -1,25 +1,25 @@
 import * as THREE from 'three';
 import { damp } from './motion.js';
 
-// Dos reflectores que iluminan la forma 3D. Cada uno se mueve sobre su propio arco
-// (un círculo que pasa por los polos, girado según su ángulo horizontal) y se
-// desplaza por él con el ángulo vertical. Con los valores por defecto los dos arcos
-// quedan a 90°: juntos dibujan una esfera mínima alrededor de la pirámide.
+// Two spotlights that light the 3D form. Each one moves on its own arc (a circle through the
+// poles, rotated by its horizontal angle) and its vertical angle moves it along that arc.
+// With the default values the two arcs sit at 90° to each other: together they draw a
+// minimal sphere around the pyramid.
 
-export const GUIDE_RADIUS = 1.06; // justo por fuera de los vértices (circunradio 1)
+export const GUIDE_RADIUS = 1.06; // just outside the vertices (circumradius 1)
 const MAX_INTENSITY = 3;
 
-// orbit: velocidad alrededor de la pirámide · arc: velocidad a lo largo de su arco (-100..100)
+// orbit: speed around the pyramid · arc: speed along its arc (-100..100)
 export const LIGHT_DEFAULTS = [
-  { hue: 40, sat: 0, intensity: 65, az: 35, el: 35, orbit: 20, arc: 0 },   // luz A: principal
-  { hue: 210, sat: 0, intensity: 30, az: -55, el: 8, orbit: 20, arc: 25 }, // luz B: relleno
+  { hue: 40, sat: 0, intensity: 65, az: 35, el: 35, orbit: 20, arc: 0 },   // light A: key
+  { hue: 210, sat: 0, intensity: 30, az: -55, el: 8, orbit: 20, arc: 25 }, // light B: fill
 ];
-export const LIGHT_MAX_SPEED = 36; // grados por segundo a velocidad 100
+export const LIGHT_MAX_SPEED = 36; // degrees per second at speed 100
 
-// Avanza una luz en el tiempo. La órbita gira su arco alrededor del eje vertical; el
-// arco la lleva por su propio círculo, pasando por encima de los polos: al cruzar uno
-// sigue por el otro lado (el mismo arco, con el ángulo horizontal girado 180°) y su
-// sentido vertical se invierte. vdir guarda ese sentido. Devuelve null si no se mueve.
+// Advances a light in time. The orbit rotates its arc around the vertical axis; the arc
+// carries it along its own circle, over the poles: on crossing a pole it continues down the
+// other side (the same arc, with the horizontal angle turned 180°) and its vertical
+// direction flips. vdir holds that direction. Returns null if the light is not moving.
 export function advanceLight(st, vdir, dt) {
   const vo = (st.orbit / 100) * LIGHT_MAX_SPEED;
   const va = (st.arc / 100) * LIGHT_MAX_SPEED;
@@ -39,7 +39,7 @@ export function advanceLight(st, vdir, dt) {
   return { az, el, vdir };
 }
 
-// Dirección desde el centro hacia la luz. az: 0° = delante (hacia la cámara), + a la derecha.
+// Direction from the center toward the light. az: 0° = front (toward the camera), + to the right.
 export function lightDirection(az, el, target = new THREE.Vector3()) {
   const a = THREE.MathUtils.degToRad(az);
   const e = THREE.MathUtils.degToRad(el);
@@ -50,11 +50,11 @@ export function lightColor(state, target = new THREE.Color()) {
   return target.setHSL(state.hue / 360, state.sat, 1 - 0.5 * state.sat);
 }
 
-// Iluminación de una escena: solo los dos reflectores. No hay luz ambiente ni
-// contraluz blanco: lo que no mira a ninguna luz queda en negro.
-// Los reflejos (envMap) también salen de los reflectores: un entorno negro con dos
-// focos del color de cada luz, regenerado cuando cambian. Así el metal y el coral
-// reflejan esas luces y no una habitación blanca.
+// Lighting for one scene: only the two spotlights. There is no ambient light and no white
+// backlight: whatever faces neither light stays black.
+// The reflections (envMap) also come from the spotlights: a black environment with two
+// spots, each in the color of its light, regenerated when they change. This way the metal
+// and the coral reflect those lights and not a white room.
 export class LightRig {
   constructor(scene, renderer, distance = 5) {
     this.distance = distance;
@@ -76,7 +76,7 @@ export class LightRig {
     this.env.apply(states);
   }
 
-  // llamar justo antes de pintar: regenera los reflejos una vez por cuadro como mucho
+  // call just before drawing: regenerates the reflections at most once per frame
   prepare() {
     this.env.render();
   }
@@ -98,9 +98,9 @@ void main() {
   vec3 c = vec3(0.0);
   for (int i = 0; i < 2; i++) {
     float k = dot(d, uDir[i]);
-    float core = smoothstep(0.935, 0.97, k);      // el foco: un disco de ~18°
-    float halo = pow(max(k, 0.0), 6.0);           // su resplandor
-    float wash = pow(max(k, 0.0), 1.5);           // el baño de luz de ese lado (el otro queda negro)
+    float core = smoothstep(0.935, 0.97, k);      // the spot: a disc of about 18° radius
+    float halo = pow(max(k, 0.0), 6.0);           // its glow
+    float wash = pow(max(k, 0.0), 1.5);           // light washing that side (the other stays black)
     c += uCol[i] * (core * 2.6 + halo * 0.4 + wash * 0.16);
   }
   gl_FragColor = vec4(c, 1.0);
@@ -131,7 +131,7 @@ class LightEnvironment {
     this.pmrem = new THREE.PMREMGenerator(renderer);
     this.camera.update(renderer, this.scene);
     this.target = this.pmrem.fromCubemap(this.cube.texture);
-    this.texture = this.target.texture; // siempre el mismo: los materiales no cambian
+    this.texture = this.target.texture; // always the same texture: the materials do not change
     this.dirty = false;
     this.shown = null;
     this.renderedAt = -Infinity;
@@ -145,9 +145,9 @@ class LightEnvironment {
     this.dirty = true;
   }
 
-  // Con las luces en movimiento no hace falta rehacer los reflejos en cada cuadro:
-  // se rehacen enseguida si algo cambió mucho (más de 2°, o el color) y si no, como
-  // mucho cada 120 ms. Al detenerse quedan exactos.
+  // While the lights are moving there is no need to redo the reflections every frame: they
+  // are redone at once if something changed a lot (more than 2°, or the color) and
+  // otherwise at most every 120 ms. Once the lights stop, the reflections end up exact.
   render(now = performance.now()) {
     if (!this.dirty) return;
     const shown = this.shown;
@@ -172,7 +172,7 @@ class LightEnvironment {
   }
 }
 
-// Textura de un disco (o un anillo) con borde suavizado, para que los puntos sean redondos.
+// Texture of a disc (or a ring) with a soft edge, so that the points are round.
 function discTexture(ring = false) {
   const n = 64;
   const c = document.createElement('canvas');
@@ -198,9 +198,11 @@ const DOT_SIZE = 11;
 const DOT_SIZE_HOT = 15;
 const RING_SIZE = 30;
 
-// Guías visibles en la pantalla de control: un arco por luz y un punto donde está.
-// El punto se puede arrastrar (ver Stage): al pasar por encima aparece un anillo y
-// el arco de esa luz se marca un poco más.
+// Guides for the lights: for each light, an arc, a dot where the light is and a faint beam
+// from the dot to the center. They are created by the control screen and by the form views
+// (formView.js, which shows them from layer 1 up). On the control screen the dot can be
+// dragged (see Stage): hovering over it shows a ring and that light's arc is drawn a little
+// stronger.
 export class LightGuides {
   constructor() {
     this.group = new THREE.Group();
@@ -226,7 +228,7 @@ export class LightGuides {
       const halo = new THREE.Points(point(), ringMat);
       halo.renderOrder = 9;
 
-      // haz tenue hacia el centro: indica hacia dónde apunta el reflector
+      // faint beam toward the center: shows where the spotlight is pointing
       const beamMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.08, depthWrite: false });
       const beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), beamMat);
       beam.renderOrder = 8;
@@ -245,7 +247,7 @@ export class LightGuides {
     const white = new THREE.Color(0xffffff);
     states.forEach((st, i) => {
       const it = this.items[i];
-      // el arco es el círculo vertical que contiene la dirección horizontal de la luz
+      // the arc is the vertical circle that contains the light's horizontal direction
       it.arc.rotation.set(0, THREE.MathUtils.degToRad(st.az) - Math.PI / 2, 0);
       lightDirection(st.az, st.el, dir).multiplyScalar(GUIDE_RADIUS);
       it.dot.position.copy(dir);
@@ -263,7 +265,7 @@ export class LightGuides {
     this._paint();
   }
 
-  // la luz bajo el cursor (-1: ninguna) y la que se está arrastrando
+  // the light under the cursor (-1: none) and the one being dragged
   setHover(i) {
     this.hover = i;
   }
@@ -277,7 +279,7 @@ export class LightGuides {
     this._paint();
   }
 
-  // anima el estado "caliente" (hover o arrastre): rápido al entrar, más suave al salir
+  // animates the "hot" state (hover or drag): fast on the way in, gentler on the way out
   update(dt) {
     let moving = false;
     this.items.forEach((it, i) => {
@@ -291,12 +293,12 @@ export class LightGuides {
 
   _paint() {
     for (const it of this.items) {
-      const on = 0.35 + 0.65 * Math.min(1, (it.intensity ?? 1) * 1.6); // una luz apagada se ve más tenue
+      const on = 0.35 + 0.65 * Math.min(1, (it.intensity ?? 1) * 1.6); // a light that is off is fainter
       const hot = it.hot;
       it.arcMat.opacity = (0.14 + 0.26 * hot) * this.visibility;
       it.dotMat.opacity = Math.max(0.95 * on, hot) * this.visibility;
       it.dotMat.size = DOT_SIZE + (DOT_SIZE_HOT - DOT_SIZE) * hot;
-      // el anillo crece desde 0.8, nunca desde cero
+      // the ring grows from 0.8, never from zero
       it.ringMat.size = RING_SIZE * (0.8 + 0.2 * hot);
       it.ringMat.opacity = 0.55 * hot * this.visibility;
       it.halo.visible = hot > 0.001;

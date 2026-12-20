@@ -7,18 +7,18 @@ import { createSync } from './sync.js';
 import { SoundEngine } from './audio.js';
 import { advanceLight } from './lights.js';
 
-const MAX_SPEED = 0.6; // rad/s por eje con el deslizador al 100
+const MAX_SPEED = 0.6; // rad/s per axis with the slider at 100
 
 const field = new FormField({ resolution: 64, extent: 0.85 });
 const sound = new SoundEngine();
-const undoStack = []; // ids de gestos, del más antiguo al más reciente
-let outbox = [];      // eventos para la otra ventana, en orden: { add: grano } o { die: [ids] }
-let lifeClock = 0;    // reloj del tiempo de vida (ms); se detiene en pausa
+const undoStack = []; // gesture ids, oldest to newest
+let outbox = [];      // events for the other window, in order: { add: splat } or { die: [ids] }
+let lifeClock = 0;    // lifetime clock (ms); stops while paused
 let lastLife = performance.now();
 
-let lights = null;     // estado de las dos luces (lo fija la interfaz al arrancar)
+let lights = null;     // state of the two lights (the UI sets it at startup)
 
-// ── otra ventana (viewer.html)
+// ── the other window (viewer.html)
 const formState = () => ({
   style: field.style,
   detail: field.detail,
@@ -39,11 +39,11 @@ const sync = createSync((msg) => {
         zoom: lastZoom,
       });
       break;
-    // capa elegida desde la otra ventana
+    // layer chosen from the other window
     case 'level':
       setViewLevel(msg.level, false);
       break;
-    // girar arrastrando en la otra ventana gira lo mismo aquí
+    // dragging to rotate in the other window rotates this one by the same amount
     case 'drag':
       if (msg.phase === 'start') stage.setExternalDrag(true);
       else if (msg.phase === 'move') stage.dragBy(msg.dx, msg.dy);
@@ -68,10 +68,10 @@ setInterval(() => {
   }
 }, 800);
 
-// ── acciones
+// ── actions
 let paused = false;
-// Capas de las vistas de la forma: 0 forma · 1 + pirámide y luces · 2 + trazos.
-// S sube una capa, W baja una.
+// Layers of the form views: 0 form · 1 + pyramid and lights · 2 + strokes.
+// S goes up one layer, W goes down one.
 let viewLevel = 0;
 
 function setViewLevel(level, broadcast = true) {
@@ -80,7 +80,7 @@ function setViewLevel(level, broadcast = true) {
   if (broadcast) sync.post({ type: 'level', level: viewLevel });
 }
 
-// lo pendiente para la otra ventana sale antes de deshacer o borrar (mantiene el orden)
+// pending events for the other window go out before an undo or a clear (this keeps the order)
 function flushOutbox() {
   if (!outbox.length) return;
   sync.post({ type: 'events', list: outbox });
@@ -95,7 +95,7 @@ function togglePause() {
 
 function undo() {
   if (stage.mode === 'draw') return;
-  // los gestos que ya se desprendieron del todo no cuentan
+  // gestures that have already broken off completely do not count
   let id = undoStack.pop();
   while (id !== undefined && !field.hasGesture(id)) id = undoStack.pop();
   if (id === undefined) return;
@@ -164,8 +164,8 @@ function setLights(states) {
   sync.post({ type: 'lights', lights: states });
 }
 
-// Movimiento de las luces (órbita y arco). Se detiene con la pausa; la luz que se
-// arrastra o cuyo deslizador se sostiene espera. Los deslizadores siguen a la luz.
+// Light movement (orbit and arc). It stops while paused; a light that is being dragged, or whose
+// slider is being held, waits. The sliders follow the light.
 const lightVDir = [1, 1];
 function moveLights(dt) {
   if (paused || !lights) return;
@@ -182,7 +182,7 @@ function moveLights(dt) {
   if (moved) setLights(next);
 }
 
-// ── interfaz
+// ── UI
 const ui = createUI({
   onStyle: setStyle,
   onDetail: setDetail,
@@ -201,13 +201,16 @@ const ui = createUI({
   },
   onVolume: (v) => sound.setVolume(v),
   onFx: (p) => sound.setFx(p),
+  onBreath: (on) => {
+    breathOn = on;
+  },
   onPause: togglePause,
   onUndo: undo,
   onClear: clearAll,
   onPopout: openPopout,
 });
 
-// ── escena principal
+// ── main scene
 const stage = new Stage({
   container: document.getElementById('stage'),
   canvas: document.getElementById('stage-canvas'),
@@ -246,16 +249,16 @@ sound.setBrush(ui.initial.brush);
 sound.setVolume(ui.initial.volume);
 sound.setFx(ui.initial.fx);
 
-// el navegador solo deja arrancar el audio tras un gesto: el primero, en cualquier parte
+// the browser only lets audio start after a user gesture: the first one, anywhere on the page
 window.addEventListener('pointerdown', () => sound.enabled && sound.start(), { once: true, capture: true });
 
-// ── vista de la forma (panel lateral): misma orientación que la pirámide
+// ── form view (side panel): same orientation as the pyramid
 const formView = new FormView({
   container: document.getElementById('form-view'),
   canvas: document.getElementById('form-canvas'),
   field,
   getOrientation: () => stage.pyramid.group.quaternion,
-  inkTextures: stage.pyramid.faces.map((f) => f.texture), // los mismos lienzos del escenario
+  inkTextures: stage.pyramid.faces.map((f) => f.texture), // the same canvases as the stage
   onDrag: {
     start: () => stage.setExternalDrag(true),
     move: (dx, dy) => stage.dragBy(dx, dy),
@@ -264,10 +267,10 @@ const formView = new FormView({
 });
 setLights(ui.initial.lights);
 
-// si la ventana de la forma ya estaba abierta (p. ej. al recargar), la reinicia
+// if the form window was already open (e.g. after a reload), this resets it
 sync.post({ type: 'state', splats: [], ...formState(), lights });
 
-// ── teclado: sin animaciones, son acciones frecuentes
+// ── keyboard: no animations, these are frequent actions
 window.addEventListener('keydown', (e) => {
   const tag = document.activeElement?.tagName;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
@@ -281,12 +284,12 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// ── muerte, para el sonido
-// coral: la cara de cada trozo que muere (sus ramas se sueltan después, con la misma clave)
+// ── death, for the sound
+// coral: the face of each chunk that dies (its branches break off later, under the same key)
 const faceOfKey = new Map();
 
-// Los granos que se desprenden en este cuadro, agrupados por trozo: cuántos son, de qué
-// cara y dónde están en la pantalla.
+// The splats that break off in this frame, grouped by chunk: how many there are, which face
+// they belong to and where they are on screen.
 function deathPieces(killed) {
   const byKey = new Map();
   for (const sp of killed) {
@@ -309,8 +312,8 @@ function deathPieces(killed) {
   return pieces;
 }
 
-// ── bucle
-// violencia del trazo → zoom y sacudón: un trazo lento no mueve nada; uno rápido, del todo
+// ── loop
+// stroke violence → zoom and kick: a slow stroke moves nothing; a fast one moves them fully
 const smoothIn = (v, a, b) => {
   const k = Math.min(1, Math.max(0, (v - a) / (b - a)));
   return k * k * (3 - 2 * k);
@@ -318,12 +321,15 @@ const smoothIn = (v, a, b) => {
 const zoomOf = (v) => smoothIn(v, 0.35, 0.9);
 const kickOf = (v) => smoothIn(v, 0.3, 0.95);
 let lastZoom = 0;
+// breathing of the organic surface: on or off (the "respiración" button), eased
+let breathOn = true;
+let breath = 1;
 const lastNdc = { x: 0, y: 0 };
-const strokeVel = { x: 0, y: 0 }; // px/s del trazo en la pantalla, suavizada
+const strokeVel = { x: 0, y: 0 }; // stroke velocity on screen in px/s, smoothed
 const lastKick = { x: 0, y: 0 };
 let last = performance.now();
 function frame(now) {
-  // el primer cuadro puede llegar con una hora anterior
+  // the first frame can arrive with an earlier timestamp
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
   const t = now / 1000;
@@ -331,15 +337,15 @@ function frame(now) {
   moveLights(dt);
   stage.update(dt, t, now);
 
-  // tiempo de vida: los trozos viejos se desprenden. Corre en tiempo real aunque el
-  // navegador vaya lento; un salto largo (pestaña oculta) cuenta poco
+  // lifetime: old chunks break off. It runs in real time even when the browser is slow; a
+  // long jump (hidden tab) counts for little
   if (!paused) lifeClock += Math.min(250, now - lastLife);
   lastLife = now;
   const killed = field.age(now, lifeClock);
   if (killed.length) {
     stage.fadeInk(killed, now, field.detachMs * 1.5);
     outbox.push({ die: killed.map((sp) => sp.id) });
-    // el coral no: sus granos muertos no se ven caer; suenan sus ramas al soltarse (abajo)
+    // not coral: its dead splats are not seen falling; its branches sound as they break off (below)
     if (field.style === 'coral') {
       for (const sp of killed) faceOfKey.set(sp.chunkKey, sp.face ?? 0);
     } else {
@@ -350,7 +356,7 @@ function frame(now) {
 
   field.update(now);
   stage.emitDust(field, now);
-  // coral: cada rama que se suelta suena en ese instante (ramitas: tenue; ramas: quiebre)
+  // coral: each branch that breaks off sounds at that instant (twigs: faint; branches: snap)
   const broken = stage.dust.takeEmitted();
   if (field.style === 'coral' && broken.length) {
     for (const br of broken) br.face = faceOfKey.get(br.key) ?? 0;
@@ -358,10 +364,13 @@ function frame(now) {
     if (faceOfKey.size > 4000) faceOfKey.clear();
   }
 
-  for (const m of [stage.formMaterial, formView.material]) {
-    m.userData.uniforms.uTime.value = t;
-    m.userData.uniforms.uPulse.value = sound.level;
-  }
+  // breathing: the organic surface moves with the sound level, the same in every view
+  breath += ((breathOn ? 1 : 0) - breath) * (1 - Math.exp(-dt / 0.15));
+  const uniforms = stage.formMaterial.userData.uniforms;
+  uniforms.uTime.value = t;
+  uniforms.uPulse.value = sound.level;
+  uniforms.uBreath.value = breath;
+  formView.setBreath(sound.level, breath);
 
   formView.update(dt, t);
   stage.render();
@@ -369,13 +378,13 @@ function frame(now) {
 
   sound.update(stage.faceStates, dt, {
     speeds: stage.rotationState().speeds,
-    // solo cuenta la forma que se ve: granos que todavía no forman superficie no suenan
+    // only the visible form counts: splats that do not form a surface yet make no sound
     mass: field.bounds.empty || field.triangles < 1 ? 0 : field.mass,
     branches: field.style === 'coral' ? field.coral.living : 0,
     particles: stage.dust.cloud(now),
   });
 
-  // sacudón: la dirección del trazo en la pantalla (en píxeles) por su violencia
+  // kick: the direction of the stroke on screen (in pixels) times its violence
   const nd = stage.pointer.ndc;
   const W = stage.canvas.clientWidth || 1;
   const H = stage.canvas.clientHeight || 1;
@@ -399,7 +408,7 @@ function frame(now) {
     sync.post({ type: 'kick', x: kx, y: ky });
   }
 
-  // zoom a la forma mientras el trazo suena violento (también en la otra ventana)
+  // zoom in on the form while the stroke sounds violent (in the other window too)
   const zoom = Math.round(zoomOf(sound.violence) * 20) / 20;
   if (zoom !== lastZoom) {
     lastZoom = zoom;
@@ -416,8 +425,8 @@ function frame(now) {
     tune: sound.fxTune,
   });
 
-  // giro compartido con la otra ventana
-  sync.post({ type: 'rot', ...stage.rotationState() });
+  // rotation shared with the other window
+  sync.post({ type: 'rot', ...stage.rotationState(), pulse: sound.level, breath });
 
   flushOutbox();
 
@@ -425,5 +434,5 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-// acceso desde la consola para experimentar
+// console access for experimenting
 window.ra = { field, stage, formView, sound };

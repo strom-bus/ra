@@ -1,23 +1,24 @@
-// Estilo "coral": un coral ramificado que crece desde el centro de la pirámide
-// hacia lo que se dibuja.
+// The "coral" style: a branching coral that grows from the center of the pyramid toward
+// whatever is drawn.
 //
-// - Crecimiento por colonización del espacio: cada grano siembra unos puntos de
-//   atracción a su alrededor; cada punto tira de la rama más cercana, que avanza un
-//   paso hacia él hasta alcanzarlo. Las ramas se dividen solas donde los puntos se
-//   separan, y todo nace de un mismo tronco: nada queda suelto.
-// - Grosor por "modelo de tuberías": cada rama es tan gruesa como la suma (en potencia
-//   γ) de las que salen de ella. Lo nuevo nace fino y lo viejo engorda.
-// - Determinista: el árbol depende solo de la lista ordenada de granos y sus semillas.
-//   La otra ventana obtiene el mismo coral, y al deshacer se reconstruye igual.
-// - Cada nodo tiene su momento de nacer: las ramas se estiran paso a paso.
-// - La textura de coral (poros con borde, puntas más claras) va en el material.
-// - Tiempo de vida: cuando un grano muere, las ramas que hizo crecer se secan y se
-//   desprenden como polvo, empezando por las puntas. Una rama que todavía sostiene
-//   ramas vivas se queda: nada queda flotando.
-// - Se alimenta de una lista ordenada de eventos (grano nuevo / grano muerto). Las
-//   dos ventanas reciben los mismos eventos en el mismo orden: el mismo coral.
+// - Growth by space colonization: each splat seeds a few attraction points around itself;
+//   each point pulls on the nearest branch, which advances one step toward it until it
+//   reaches it. Branches fork on their own where the points spread apart, and everything
+//   grows from a single trunk: nothing is left unattached.
+// - Thickness by the "pipe model": each branch is as thick as the sum (to the power γ) of
+//   the branches that leave it. New growth starts thin and old growth thickens.
+// - Deterministic: the tree depends only on the ordered list of splats and their seeds.
+//   The other window gets the same coral, and after an undo it is rebuilt identically.
+// - Each node has its own time of birth: the branches stretch out step by step.
+// - The coral texture (rimmed pores, lighter tips) lives in the material.
+// - Lifetime: when a splat dies, the branches it grew dry up and break off as dust,
+//   starting at the tips. A branch that still holds living branches stays: nothing is
+//   left floating.
+// - It is fed an ordered list of events (splat added / splat died). Both windows receive
+//   the same events in the same order: the same coral.
 
-// Caras del tetraedro (circunradio 1): la cara opuesta al vértice v tiene normal -v, a 1/3.
+// Faces of the tetrahedron (circumradius 1): the face opposite vertex v has normal -v and
+// lies at distance 1/3. These are the same vertices as tetraVertices() in pyramid.js.
 const PLANES = (() => {
   const r = Math.sqrt(8) / 3;
   const verts = [[0, 1, 0]];
@@ -28,12 +29,12 @@ const PLANES = (() => {
   return verts.map((v) => [-v[0], -v[1], -v[2]]);
 })();
 const PLANE_D = (1 / 3) * 0.93;
-const ROOM_D = (1 / 3) * 0.985; // límite para el grosor
+const ROOM_D = (1 / 3) * 0.985; // limit used for the thickness
 
-// Niveles del deslizador "detalle": pocas ramas gruesas → muchas, finas e intrincadas.
-//   step: largo de cada paso de crecimiento · tip: radio de las puntas · maxR: radio máximo
-//   per: puntos de atracción por grano · spread: radio de siembra (× radio del grano)
-//   pore: frecuencia de los poros (en el material)
+// Levels of the "detalle" slider: a few thick branches → many thin, intricate ones.
+//   step: length of each growth step · tip: radius of the tips · maxR: maximum radius
+//   per: attraction points per splat · spread: seeding radius (× the splat's radius)
+//   pore: frequency of the pores (in the material)
 export const CORAL_LEVELS = [
   { step: 0.05, tip: 0.036, maxR: 0.09, per: 2, spread: 1.2, pore: 26 },
   { step: 0.045, tip: 0.031, maxR: 0.082, per: 2, spread: 1.3, pore: 30 },
@@ -46,14 +47,14 @@ export const CORAL_LEVELS = [
 ];
 
 const MAX_NODES = 7000;
-const KILL = 2.6;       // un punto se da por alcanzado a KILL pasos de una rama
-const SMOOTH = 0.5;     // cuánto sigue cada paso la dirección que traía la rama
-const OUTWARD = 0.9;    // tendencia a crecer hacia fuera desde el centro, como una colonia (sin lazos)
-const JITTER = 0.12;    // desorden orgánico en cada paso
+const KILL = 2.6;       // a point counts as reached within KILL step lengths of a branch
+const SMOOTH = 0.5;     // how much each step keeps the direction the branch already had
+const OUTWARD = 0.9;    // tendency to grow outwards from the center, like a colony (no loops)
+const JITTER = 0.12;    // organic irregularity in each step
 const MAX_ITER = 200;
-const MAX_AGE = 60;     // un punto que no se alcanza en tantos pasos se abandona
-const STEP_MS = 12;     // un paso nace tanto después que el anterior
-const SEG_MS = 130;     // y tarda esto en estirarse
+const MAX_AGE = 60;     // a point not reached after this many steps is abandoned
+const STEP_MS = 12;     // ms between the birth of one step and the birth of the next
+const SEG_MS = 130;     // ms each step takes to stretch out
 const GAMMA = 2.9;
 const CAP_PHIS = [0, 0.7, 1.2];
 
@@ -70,13 +71,13 @@ function mulberry32(seed) {
 
 const easeOutQuad = (g) => 1 - (1 - g) * (1 - g);
 
-// ondulación suave del grosor a lo largo de las ramas (no repite a la vista)
+// gentle undulation of the thickness along the branches (with no visible repetition)
 const lump = (x, y, z) => Math.sin(x * 31.7 + z * 13.1 + 1.3) * Math.sin(y * 27.3 - x * 11.9 + 0.7);
 
 export class CoralBuilder {
   constructor() {
     const N = MAX_NODES;
-    // árbol
+    // tree
     this.px = new Float32Array(N);
     this.py = new Float32Array(N);
     this.pz = new Float32Array(N);
@@ -84,12 +85,12 @@ export class CoralBuilder {
     this.birth = new Float64Array(N);
     this.firstChild = new Int32Array(N);
     this.nextSib = new Int32Array(N);
-    this.owner = new Int32Array(N);     // id del grano que hizo crecer cada nodo
-    this.doomed = new Uint8Array(N);    // su grano murió
-    this.isGone = new Uint8Array(N);    // ya se desprendió
+    this.owner = new Int32Array(N);     // id of the splat that grew each node
+    this.doomed = new Uint8Array(N);    // its splat has died
+    this.isGone = new Uint8Array(N);    // it has already broken off
     this.goneAt = new Float64Array(N);
     this.fade = new Float32Array(N);
-    // por cuadro
+    // per frame
     this.g = new Float32Array(N);
     this.dx = new Float32Array(N);
     this.dy = new Float32Array(N);
@@ -99,13 +100,13 @@ export class CoralBuilder {
     this.R = new Float32Array(N);
     this.main = new Int32Array(N);
     this.best = new Float32Array(N);
-    // crecimiento
+    // growth
     this._sx = new Float32Array(N);
     this._sy = new Float32Array(N);
     this._sz = new Float32Array(N);
     this._cnt = new Int32Array(N);
     this._touched = [];
-    // una cadena (con un punto de más: el arranque dentro de la rama madre)
+    // one chain (with one extra point: the start inside the parent branch)
     this._ci = new Int32Array(N + 1);
 
     this.positions = new Float32Array(0);
@@ -114,14 +115,14 @@ export class CoralBuilder {
     this.count = 0;
     this.arraysChanged = false;
     this.bounds = { empty: true, minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
-    this.dust = []; // polvo de las ramas que se desprendieron (x, y, z, ...)
-    this.dustGroups = []; // trozos de ese polvo: inicio, cantidad (en partículas), clave
+    this.dust = []; // dust from the branches that broke off (x, y, z, ...)
+    this.dustGroups = []; // chunks of that dust: start, count (in particles), key
 
     this.level = -1;
     this._reset(0);
   }
 
-  // ¿hay algo que animar? (ramas estirándose o desprendiéndose)
+  // is there anything to animate? (branches stretching out or breaking off)
   isGrowing(now, fadeMs) {
     return now < this.lastBirth + SEG_MS + 16 || now < this.lastGone + fadeMs + 16;
   }
@@ -137,15 +138,15 @@ export class CoralBuilder {
     this.lastGone = -Infinity;
   }
 
-  // ───────────────────────────── crecimiento
+  // ───────────────────────────── growth
 
-  // Desde cero, con los granos vivos en orden (al cambiar el detalle, deshacer, etc.).
+  // From scratch, with the living splats in order (when the detail level changes, on undo, etc.).
   rebuild(splats, level) {
     this._reset(level);
     for (const sp of splats) this._addSplat(sp);
   }
 
-  // Eventos en orden: { add: grano } o { die: grano }.
+  // Events in order: { add: splat } or { die: splat }.
   apply(events, now, fadeMs) {
     for (const e of events) {
       if (e.add) this._addSplat(e.add);
@@ -179,7 +180,7 @@ export class CoralBuilder {
     const L = this.L;
     const rng = mulberry32(Math.floor(sp.seed * 4294967296));
     this._own = sp.id ?? -1;
-    if (this.living === 0) this._addNode(0, 0, 0, -1, sp.born); // la raíz, en el centro
+    if (this.living === 0) this._addNode(0, 0, 0, -1, sp.born); // the root, at the center
 
     const dk = L.step * KILL;
     const spread = sp.r * L.spread;
@@ -195,7 +196,7 @@ export class CoralBuilder {
       x = sp.x + x * spread;
       y = sp.y + y * spread;
       z = sp.z + z * spread;
-      // dentro de la pirámide, con margen para el grosor
+      // keep it inside the pyramid, with a margin for the thickness
       for (let pass = 0; pass < 2; pass++) {
         for (const nrm of PLANES) {
           const over = x * nrm[0] + y * nrm[1] + z * nrm[2] - (PLANE_D - margin);
@@ -206,7 +207,7 @@ export class CoralBuilder {
           }
         }
       }
-      // la rama más cercana
+      // the nearest branch
       let ci = 0;
       let cd = Infinity;
       for (let k = 0; k < this.n; k++) {
@@ -219,7 +220,7 @@ export class CoralBuilder {
         }
       }
       cd = Math.sqrt(cd);
-      if (cd < dk) continue; // ya hay coral ahí
+      if (cd < dk) continue; // there is already coral there
       this.alive.push({ x, y, z, ci, cd, age: 0, owner: this._own });
     }
     this._grow(sp.born, rng);
@@ -235,7 +236,7 @@ export class CoralBuilder {
     const alive = this.alive;
 
     for (let iter = 0; iter < MAX_ITER && alive.length && this.n < MAX_NODES; iter++) {
-      // cada punto tira de su rama más cercana
+      // each point pulls on its nearest branch
       touched.length = 0;
       for (const a of alive) {
         const j = a.ci;
@@ -255,7 +256,7 @@ export class CoralBuilder {
         cnt[j] = 0;
         let dx = sx[j], dy = sy[j], dz = sz[j];
         let len = Math.hypot(dx, dy, dz);
-        if (len < 1e-6) continue; // tirones opuestos: no avanza
+        if (len < 1e-6) continue; // opposing pulls: the branch does not advance
         dx /= len; dy /= len; dz /= len;
         const p = parent[j];
         if (p >= 0) {
@@ -278,14 +279,14 @@ export class CoralBuilder {
         const nx = px[j] + (dx / len) * D;
         const ny = py[j] + (dy / len) * D;
         const nz = pz[j] + (dz / len) * D;
-        // no crece donde ya no cabe su grosor antes de la cara
+        // no growth where its thickness would no longer fit before the face
         let room = Infinity;
         for (const nrm of PLANES) {
           const d = ROOM_D - (nx * nrm[0] + ny * nrm[1] + nz * nrm[2]);
           if (d < room) room = d;
         }
         if (room < L.tip * 1.6) continue;
-        // sin ramas duplicadas
+        // no duplicate branches
         let dup = false;
         for (let c = firstChild[j]; c >= 0; c = nextSib[c]) {
           const ex = px[c] - nx, ey = py[c] - ny, ez = pz[c] - nz;
@@ -300,7 +301,7 @@ export class CoralBuilder {
       }
       const end = this.n;
 
-      // los puntos miran las ramas nuevas; los alcanzados (o abandonados) se van
+      // the points check the new branches; those reached (or abandoned) are removed
       let w = 0;
       for (const a of alive) {
         for (let k = start; k < end; k++) {
@@ -320,9 +321,9 @@ export class CoralBuilder {
     this.alive = alive;
   }
 
-  // ───────────────────────────── muerte
+  // ───────────────────────────── death
 
-  // Muere un grano: sus nodos quedan condenados y sus puntos de atracción se van.
+  // A splat dies: its nodes are marked as doomed and its attraction points are removed.
   _killSplat(id, now, key) {
     const { owner, isGone, doomed } = this;
     let any = false;
@@ -336,9 +337,9 @@ export class CoralBuilder {
     if (any) this._prune(now, key);
   }
 
-  // Se desprende todo nodo condenado que ya no sostiene ramas vivas. De las puntas
-  // hacia dentro (los hijos siempre tienen índice mayor que el padre).
-  // key: el trozo que se desprende (su polvo vuela junto)
+  // Every doomed node that no longer holds living branches breaks off. From the tips
+  // inwards (children always have a higher index than their parent).
+  // key: the chunk that breaks off (its dust flies together)
   _prune(now, key = 0) {
     const { isGone, doomed, firstChild, nextSib } = this;
     let changed = false;
@@ -364,7 +365,7 @@ export class CoralBuilder {
     if (!changed) return;
     const dustCount = this.dust.length / 3 - dustStart;
     if (dustCount > 0) this.dustGroups.push(dustStart, dustCount, key);
-    // los puntos que tiraban de una rama que se fue buscan otra
+    // points that were pulling on a branch that is gone look for another one
     const { px, py, pz } = this;
     for (const a of this.alive) {
       if (!isGone[a.ci]) continue;
@@ -383,7 +384,7 @@ export class CoralBuilder {
     if (this.living === 0) this.alive = [];
   }
 
-  // polvo a lo largo del tramo que se desprende, sobre su superficie
+  // dust along the segment that breaks off, on its surface
   _dustFrom(i) {
     const { px, py, pz, parent } = this;
     const p = parent[i] >= 0 ? parent[i] : i;
@@ -402,8 +403,8 @@ export class CoralBuilder {
     }
   }
 
-  // Quita los nodos que ya terminaron de desprenderse, para no llenar la memoria.
-  // Conserva el orden (padres antes que hijos); no cambia nada visible.
+  // Removes the nodes that have finished breaking off, so that memory does not fill up.
+  // Keeps the order (parents before children); nothing visible changes.
   _compact(now, fadeMs) {
     const n = this.n;
     const map = new Int32Array(n).fill(-1);
@@ -438,19 +439,20 @@ export class CoralBuilder {
     for (const a of this.alive) a.ci = map[a.ci];
   }
 
-  // ───────────────────────────── malla
+  // ───────────────────────────── mesh
 
-  // now: reloj · fadeMs: lo que tarda en irse una rama que se desprende · shrink: → 0 al borrar todo
+  // now: clock · fadeMs: how long a branch that breaks off takes to vanish ·
+  // shrink: → 0 when everything is cleared
   build({ now, fadeMs = 400, shrink = 1 }) {
     const n = this.n;
     const L = this.L;
     const { px, py, pz, parent, birth, g, dx, dy, dz, acc, sum, R, main, best, isGone, goneAt, fade } = this;
 
-    // estiramiento de cada tramo (los padres siempre van antes que los hijos)
+    // how far each segment has stretched (parents always come before their children)
     for (let i = 0; i < n; i++) {
       const t = (now - birth[i]) / SEG_MS;
       g[i] = t <= 0 ? 0 : t >= 1 ? 1 : easeOutQuad(t);
-      // lo que se desprende adelgaza hasta desaparecer (y ya no se dibuja)
+      // whatever breaks off thins until it disappears (and is then no longer drawn)
       fade[i] = 1;
       if (isGone[i]) {
         const f = 1 - (now - goneAt[i]) / fadeMs;
@@ -472,13 +474,13 @@ export class CoralBuilder {
       main[i] = -1;
     }
 
-    // grosor: de las puntas hacia la raíz
+    // thickness: from the tips toward the root
     const tipG = L.tip ** GAMMA;
     const invG = 1 / GAMMA;
     for (let i = n - 1; i >= 0; i--) {
       if (g[i] === 0) continue;
       acc[i] = Math.max(tipG, sum[i]);
-      // nunca más grueso que el espacio hasta la cara más cercana
+      // never thicker than the room left before the nearest face
       let room = Infinity;
       for (const nrm of PLANES) {
         const d = ROOM_D - (dx[i] * nrm[0] + dy[i] * nrm[1] + dz[i] * nrm[2]);
@@ -496,7 +498,7 @@ export class CoralBuilder {
       }
     }
 
-    // cadenas: cada una sigue al hijo principal hasta una punta
+    // chains: each one follows the main child until it reaches a tip
     const chainStart = (i) => g[i] > 0 && (parent[i] < 0 || main[parent[i]] !== i);
     const segsFor = (r) => (r > 0.05 ? 10 : r > 0.028 ? 8 : 6);
     let verts = 0;
@@ -534,8 +536,8 @@ export class CoralBuilder {
     this.arraysChanged = true;
   }
 
-  // Un tubo por una cadena de nodos. Si la cadena nace de otra rama (child >= 0), su
-  // primer punto es el nodo madre pero con el grosor del hijo: arranca por dentro.
+  // One tube along a chain of nodes. If the chain grows out of another branch (child >= 0),
+  // its first point is the parent node but with the child's thickness: it starts inside.
   _chain(ci, len, child, seg) {
     const { px, py, pz, dx, dy, dz, R } = this;
     const tip = this.L.tip;
@@ -544,20 +546,20 @@ export class CoralBuilder {
     let prev = null;
     for (let k = 0; k < len; k++) {
       const i = ci[k];
-      // tangente con las posiciones finales (estables aunque el tramo esté naciendo)
+      // tangent from the final positions (stable even while the segment is still growing)
       const a = ci[Math.max(0, k - 1)];
       const c = ci[Math.min(len - 1, k + 1)];
       let Tx = px[c] - px[a], Ty = py[c] - py[a], Tz = pz[c] - pz[a];
       const tl = Math.hypot(Tx, Ty, Tz) || 1;
       Tx /= tl; Ty /= tl; Tz /= tl;
       if (k === 0) {
-        // normal inicial: cualquier perpendicular
+        // initial normal: any perpendicular
         const ax = Math.abs(Tx) < 0.9 ? 1 : 0;
         const ay = 1 - ax;
         const d = ax * Tx + ay * Ty;
         Nx = ax - Tx * d; Ny = ay - Ty * d; Nz = -Tz * d;
       } else {
-        // transporte paralelo: la sección no se retuerce
+        // parallel transport: the cross-section does not twist
         const d = Nx * Tx + Ny * Ty + Nz * Tz;
         Nx -= Tx * d; Ny -= Ty * d; Nz -= Tz * d;
       }
@@ -585,7 +587,7 @@ export class CoralBuilder {
     }
   }
 
-  // anillo: posiciones y normales (dos anillos de trabajo que se alternan)
+  // ring: positions and normals (two scratch rings used in alternation)
   _ring(x, y, z, Tx, Ty, Tz, Nx, Ny, Nz, r, seg, slot) {
     const key = slot ? '_ringB' : '_ringA';
     let ring = this[key];
@@ -624,7 +626,7 @@ export class CoralBuilder {
     this._w = w + 3;
   }
 
-  // media esfera que cierra un extremo (algo alargada: las puntas del coral son romas)
+  // half sphere that closes one end (slightly elongated: coral tips are blunt)
   _cap(x, y, z, Tx, Ty, Tz, Nx, Ny, Nz, r, seg, tip) {
     const Bx = Ty * Nz - Tz * Ny, By = Tz * Nx - Tx * Nz, Bz = Tx * Ny - Ty * Nx;
     if (!this._capRings) {

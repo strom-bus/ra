@@ -5,19 +5,19 @@ import { FormView } from './formView.js';
 import { Pyramid } from './pyramid.js';
 import { createSync } from './sync.js';
 
-// Ventana de la forma: recibe los granos de la ventana principal y construye
-// su propia copia de la forma, creciendo al mismo ritmo. También recibe qué pedazos
-// se desprenden (lo decide la principal) y suelta su polvo. Pensada para otra pantalla.
-// El giro es compartido: sigue la orientación de la pirámide. Si la ventana principal
-// deja de enviar (p. ej. queda tapada y el navegador la frena), se sigue girando
-// con las últimas velocidades recibidas.
+// Form window: it receives the splats from the main window and builds its own copy of the
+// form, growing at the same pace. It also receives which chunks break off (the main window
+// decides) and emits their dust. Meant for a second screen.
+// The rotation is shared: it follows the pyramid's orientation. If the main window stops
+// sending (e.g. it gets covered and the browser throttles it), the form keeps rotating at
+// the last speeds received.
 
 const field = new FormField({ resolution: 64, extent: 0.85 });
 
-// Copia de los lienzos de las caras: repite los trazos de la ventana principal
-// (para la capa de los trazos). No se pinta tal cual: la vista usa sus lienzos.
+// A copy of the face canvases: it repeats the main window's strokes (for the strokes
+// layer). This pyramid is not rendered as it is: the view uses its canvases.
 const ink = new Pyramid();
-let inkStroke = null; // { face, stroke } del trazo en curso
+let inkStroke = null; // { face, stroke } of the stroke in progress
 
 function applyInk(e, now) {
   switch (e.ink) {
@@ -29,7 +29,7 @@ function applyInk(e, now) {
     case 'pt':
       if (inkStroke) ink.addPoint(inkStroke.face, inkStroke.stroke, e.x, e.y, e.w).sp = e.sp;
       break;
-    case 'own': // los primeros puntos del trazo ya tienen grano
+    case 'own': // the stroke's first points get their splat
       if (inkStroke) for (const p of inkStroke.stroke.pts) if (p.sp == null) p.sp = e.sp;
       break;
     case 'end':
@@ -43,7 +43,7 @@ function applyInk(e, now) {
 }
 const container = document.getElementById('form-view');
 
-// ── giro compartido
+// ── shared rotation
 const rot = { angles: [0.32, 0.55, 0.06], speeds: [0, 0, 0], user: [0, 0, 0, 1], t: null };
 const euler = new THREE.Euler();
 const userQ = new THREE.Quaternion();
@@ -114,8 +114,10 @@ const sync = createSync((msg) => {
       rot.speeds = msg.speeds;
       rot.user = msg.user;
       rot.t = msg.t;
+      // the breathing rides on the same message: both windows breathe together
+      view.setBreath(msg.pulse ?? 0, msg.breath ?? 1);
       break;
-    // granos nuevos y pedazos que se desprenden, en el mismo orden que en la principal
+    // new splats and chunks that break off, in the same order as in the main window
     case 'events':
       for (const e of msg.list) {
         if (e.add) field.add(e.add, now);
@@ -136,7 +138,7 @@ const sync = createSync((msg) => {
 });
 sync.post({ type: 'hello' });
 
-// capas: S suma (pirámide y luces, después los trazos), W resta (y lo avisa a la otra ventana)
+// layers: S adds (pyramid and lights, then the strokes), W removes (and tells the main window)
 window.addEventListener('keydown', (e) => {
   if ((e.code !== 'KeyS' && e.code !== 'KeyW') || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
   const level = Math.max(0, Math.min(2, view.level + (e.code === 'KeyS' ? 1 : -1)));
@@ -144,7 +146,7 @@ window.addEventListener('keydown', (e) => {
   sync.post({ type: 'level', level });
 });
 
-// doble clic: pantalla completa (para proyectar)
+// double click: fullscreen (for projecting)
 container.addEventListener('dblclick', () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen?.();
@@ -156,7 +158,8 @@ document.addEventListener('fullscreenchange', () => {
 let last = performance.now();
 let lastEmpty = null;
 function frame(now) {
-  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); // el primer cuadro puede llegar con hora anterior
+  // the first frame can arrive with an earlier timestamp
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
   field.update(now);
   ink.updateInk(now);
@@ -171,5 +174,5 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-// acceso desde la consola para experimentar
+// console access, for experimenting
 window.ra = { field, view, ink };

@@ -1,5 +1,5 @@
-# Compila la web y la publica en GitHub Pages en cada push a main.
-name: Publicar en GitHub Pages
+# Builds the site and publishes it to GitHub Pages on every push to main.
+name: Deploy to GitHub Pages
 
 on:
   push:

@@ -1,6 +1,6 @@
-// Canal entre la ventana principal y la ventana de la forma (viewer.html).
-// Se envían eventos pequeños (granos, deshacer, borrar), no la geometría:
-// cada ventana calcula su propia forma con el mismo campo.
+// Channel between the main window and the form window (viewer.html).
+// Small events are sent (splats, undo, clear), not the geometry:
+// each window computes its own form from the same field.
 
 const CHANNEL = 'ra-form';
 

@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-  // rutas relativas: la web funciona igual en la raíz o en una subcarpeta (GitHub Pages)
+  // relative paths: the site works the same at the root or in a subfolder (GitHub Pages)
   base: './',
   server: { open: true },
   build: {

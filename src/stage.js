@@ -6,9 +6,10 @@ import { createViewMaterials } from './form.js';
 import { GUIDE_RADIUS, LightGuides, LightRig } from './lights.js';
 import { clamp, damp, easeOut, lerp, reducedMotion } from './motion.js';
 
-// Escena principal: la pirámide flotando, girando en varios ejes, con la forma dentro.
-// - arrastrar sobre una cara → dibujar
-// - arrastrar en el vacío → girar (con inercia al soltar)
+// Main scene: the pyramid floating, rotating about several axes, with the form inside.
+// - drag a light's dot → move that light around the pyramid (takes priority over the other two)
+// - drag on a face → draw
+// - drag in empty space → rotate (with inertia on release)
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -42,9 +43,9 @@ export class Stage {
     this.particles = new Particles();
     this.pyramid.group.add(this.particles.points);
 
-    // polvo de lo que se desprende: vive en el mundo, no gira con la pirámide
+    // dust from whatever breaks off: it lives in world space and does not rotate with the pyramid
     this.dust = new Dust();
-    this.dust.track = true; // el sonido escucha qué se suelta (ramas del coral)
+    this.dust.track = true; // the sound listens to what is released (coral branches)
     this.scene.add(this.dust.points);
     this._dustColor = new THREE.Color();
     this._screenV = new THREE.Vector3();
@@ -53,12 +54,12 @@ export class Stage {
     this._buildCursor();
     this._buildStars();
 
-    // movimiento
-    // giro: una velocidad por eje (rad/s). Los ángulos se acumulan como Euler XYZ,
-    // así cada eje es un giro distinto y combinados hacen que la base pase a ser lado.
+    // motion
+    // rotation: one speed per axis (rad/s). The angles accumulate as XYZ Euler angles, so each
+    // axis is a different rotation and together they make the base become a side.
     this.axisSpeeds = new THREE.Vector3(0.1, 0.16, 0.05);
     this.angles = new THREE.Vector3(0.32, 0.55, 0.06);
-    this.userQ = new THREE.Quaternion();   // lo que se ha girado arrastrando
+    this.userQ = new THREE.Quaternion();   // the rotation applied by dragging
     this._euler = new THREE.Euler();
     this.paused = false;
     this.autoFactor = 1;
@@ -68,15 +69,16 @@ export class Stage {
     this.intro = 0;
     this.introStart = null;
 
-    // lápiz
-    this.brush = 14;            // px en el lienzo de la cara
+    // pencil
+    this.brush = 14;            // px on the face's canvas
     this.pointer = { ndc: new THREE.Vector2(), inside: false, pressure: 0.5, type: 'mouse' };
-    this.mode = null;           // 'draw' | 'rotate' | null
+    this.mode = null;           // 'light' | 'draw' | 'rotate' | null
     this.gestureId = 0;
     this.gesture = null;        // { id, faces:Set }
-    this.stroke = null;         // { face, data, lastLocal, lastSplatLocal, lastSplatTime, lastTime }
+    this.stroke = null;         // { face, data, lastLocal, lastSplatLocal, lastSplatTime,
+                                //   lastTime, speed, splatId, orphans }
     this.hoverFace = null;
-    this.locked = false;        // durante el borrado
+    this.locked = false;        // true while clearing
 
     this.raycaster = new THREE.Raycaster();
     this.faceStates = this.pyramid.faces.map((f) => ({
@@ -101,7 +103,7 @@ export class Stage {
     this.resize();
   }
 
-  // ───────────────────────────── construcción
+  // ───────────────────────────── construction
 
   _buildCenterMark() {
     const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
@@ -134,7 +136,7 @@ export class Stage {
     this.scene.add(this.stars);
   }
 
-  // ───────────────────────────── tamaño
+  // ───────────────────────────── size
 
   resize() {
     const w = this.container.clientWidth;
@@ -142,7 +144,7 @@ export class Stage {
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    // encuadre: que la pirámide (radio 1, girando) siempre quepa con aire
+    // framing: the pyramid (radius 1, rotating) always fits, with some room to spare
     const fit = 1.14 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     this.camera.position.z = fit / Math.min(1, this.camera.aspect);
     this.camera.updateProjectionMatrix();
@@ -150,7 +152,7 @@ export class Stage {
     this.dust.setPixelRatio(this.renderer.getPixelRatio());
   }
 
-  // ───────────────────────────── entrada
+  // ───────────────────────────── input
 
   _bindPointer() {
     const el = this.canvas;
@@ -169,7 +171,7 @@ export class Stage {
       this.pointer.inside = true;
       el.setPointerCapture(e.pointerId);
       this.pyramid.group.updateMatrixWorld(true);
-      // las luces tienen prioridad: son blancos pequeños
+      // the lights take priority: they are small targets
       const light = this._pickLight(e);
       if (light >= 0) {
         this.mode = 'light';
@@ -239,8 +241,8 @@ export class Stage {
     });
   }
 
-  // ¿Hay un punto de luz bajo el cursor? Devuelve su índice o -1.
-  // El área sensible es más grande que el punto, más aún con el dedo.
+  // Is there a light's dot under the cursor? Returns the light's index, or -1.
+  // The hit area is larger than the dot, and larger still for a finger.
   _pickLight(e) {
     const r = this.canvas.getBoundingClientRect();
     const px = e.clientX - r.left;
@@ -260,9 +262,9 @@ export class Stage {
     return best;
   }
 
-  // Arrastrar una luz es girarla alrededor de la pirámide: horizontal cambia el
-  // ángulo horizontal y vertical el vertical, igual que los deslizadores. La
-  // ganancia hace que, de frente, el punto siga al cursor.
+  // Dragging a light orbits it around the pyramid: horizontal movement changes the horizontal
+  // angle and vertical movement the vertical one, just like the "horizontal" and "vertical"
+  // sliders. The gain makes the dot follow the cursor when the light is seen head-on.
   _dragLight(e) {
     const d = this.lightDrag;
     const st = this.lightStates?.[d.i];
@@ -281,7 +283,7 @@ export class Stage {
     this.hooks.onLightDrag?.(d.i, az, el);
   }
 
-  // Girar arrastrando. Lo usan el lienzo principal, el panel de la forma y la otra ventana.
+  // Rotating by dragging. Used by the main canvas, the form panel and the form window.
   beginDrag() {
     this.userOmega.set(0, 0, 0);
     this.dragOmega.set(0, 0, 0);
@@ -302,12 +304,13 @@ export class Stage {
     this.dragOmega.lerp(sample, 0.55);
   }
 
-  // inercia: si el gesto venía con velocidad, sigue girando y se frena solo
+  // inertia: if the drag was still moving on release, the pyramid keeps rotating and slows down
+  // on its own
   endDrag() {
     if (performance.now() - this.lastDragT < 90) this.userOmega.copy(this.dragOmega).clampLength(0, 7);
   }
 
-  // Para arrastres que vienen de fuera del lienzo (panel, otra ventana).
+  // For drags that come from outside the canvas (the form panel, the form window).
   setExternalDrag(active) {
     if (active && !this.externalDrag) this.beginDrag();
     if (!active && this.externalDrag) this.endDrag();
@@ -331,6 +334,8 @@ export class Stage {
     }
   }
 
+  // ───────────────────────────── state
+
   setBrush(px) {
     this.brush = px;
   }
@@ -349,7 +354,7 @@ export class Stage {
     this.guides.apply(states);
   }
 
-  // Estado del giro para la otra ventana: ángulos, velocidades efectivas y giro manual.
+  // Rotation state for the form window: angles, effective speeds and manual rotation.
   rotationState() {
     const k = this.autoFactor;
     return {
@@ -364,7 +369,7 @@ export class Stage {
     this.paused = p;
   }
 
-  // ───────────────────────────── dibujo
+  // ───────────────────────────── drawing
 
   _startStroke(face, hit, now) {
     const local = this.pyramid.group.worldToLocal(hit.point.clone());
@@ -372,8 +377,8 @@ export class Stage {
     this.hooks.onInk?.({ ink: 'begin', face: face.index, gesture: this.gesture.id });
     this.stroke = {
       face, data, lastLocal: local, lastSplatLocal: null, lastSplatTime: 0, lastTime: now, speed: 0,
-      splatId: null,  // grano al que pertenece la tinta que se va dibujando
-      orphans: [],    // puntos dibujados antes del primer grano del trazo
+      splatId: null,  // the splat that owns the ink being drawn
+      orphans: [],    // points drawn before the stroke's first splat
     };
     this.gesture.faces.add(face.index);
     this.hooks.onStrokeStart?.(face.index, this.gesture.id);
@@ -397,7 +402,7 @@ export class Stage {
     const local = this.pyramid.group.worldToLocal(hit.point.clone());
     const dt = Math.max(1e-3, (now - s.lastTime) / 1000);
     const dist = local.distanceTo(s.lastLocal);
-    // velocidad sobre la superficie (unidades locales / s), suavizada
+    // speed along the surface (local units / s), smoothed
     s.speed = lerp(s.speed, dist / dt, 0.25);
     s.lastLocal = local;
     s.lastTime = now;
@@ -412,7 +417,7 @@ export class Stage {
       if (s.splatId != null) p.sp = s.splatId;
       else s.orphans.push(p);
       this.hooks.onInk?.({ ink: 'pt', x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, w, sp: p.sp });
-      // cerca de una arista: edge → 1 (en el centro, 0) y la cara del otro lado
+      // near an edge: edge → 1 (0 at the center), and neighbor is the face on the other side
       const bc = hit.barycoord;
       let edge = 0;
       let neighbor = -1;
@@ -436,8 +441,8 @@ export class Stage {
     this._maybeSplat(face, local, w, now);
   }
 
-  // Proyección: el punto del trazo viaja hacia el centro y deja densidad en el campo.
-  // Lento = más hondo y más grueso. Rápido = cerca de la cara y fino.
+  // Projection: the stroke point travels toward the center and leaves density in the field.
+  // Slow = deeper and thicker. Fast = close to the face and thin.
   _maybeSplat(face, local, w, now) {
     const s = this.stroke;
     const slowness = 1 - clamp(s.speed / 1.4, 0, 1);
@@ -451,13 +456,13 @@ export class Stage {
 
     const k = lerp(0.64, 0.3, slowness) + (Math.random() - 0.5) * 0.06;
     const target = local.clone().multiplyScalar(k);
-    // un poco de deriva orgánica, coherente en el espacio
+    // a small organic offset, coherent in space
     target.x += Math.sin(local.y * 5.1 + local.z * 2.3) * 0.035;
     target.y += Math.sin(local.z * 4.7 + local.x * 3.1) * 0.035;
     target.z += Math.sin(local.x * 5.3 + local.y * 2.9) * 0.035;
 
     const reduced = reducedMotion();
-    // vuelo corto: la forma aparece casi con el trazo (y con su sonido)
+    // short flight: the form appears almost together with the stroke (and with its sound)
     const flight = reduced ? 0 : 180 + Math.random() * 80;
     if (!reduced) this.particles.spawn(local, target, now, flight, this.gesture.id);
 
@@ -470,7 +475,7 @@ export class Stage {
       seed: Math.random(),
       face: face.index,
     };
-    this.field.add(splat, now); // le asigna splat.id
+    this.field.add(splat, now); // assigns splat.id
     s.splatId = splat.id;
     if (s.orphans.length) this.hooks.onInk?.({ ink: 'own', sp: splat.id });
     for (const p of s.orphans) p.sp = splat.id;
@@ -479,9 +484,9 @@ export class Stage {
     this.faceStates[face.index].activity = Math.min(1, this.faceStates[face.index].activity + 0.12);
   }
 
-  // ───────────────────────────── tiempo de vida
+  // ───────────────────────────── lifetime
 
-  // Granos que se desprendieron: su tinta se desvanece al ritmo de la forma.
+  // Splats that broke off: their ink fades at the same pace as the form.
   fadeInk(sps, now, dur) {
     const faces = new Set(sps.map((sp) => sp.face));
     const ids = sps.map((sp) => sp.id);
@@ -489,7 +494,7 @@ export class Stage {
     this.hooks.onInk?.({ ink: 'fade', ids, faces: [...faces], dur });
   }
 
-  // Suelta el polvo de este cuadro, desde donde estaba cada pedazo hacia los bordes.
+  // Emits this frame's dust, from where each chunk was toward the edges.
   emitDust(field, now) {
     if (!field.dustFrame.pts.length) return;
     const { hue, sat } = field.look;
@@ -499,14 +504,14 @@ export class Stage {
     this.dust.emit(field, this.pyramid.group.matrixWorld, { now, halfView, color: this._dustColor });
   }
 
-  // un punto de la pirámide en la pantalla: x, y de -1 a 1 (para panoramizar el sonido)
+  // a point of the pyramid on screen: x, y from -1 to 1 (used to pan the sound)
   screenOf(x, y, z) {
     this.pyramid.group.updateMatrixWorld();
     const v = this._screenV.set(x, y, z).applyMatrix4(this.pyramid.group.matrixWorld).project(this.camera);
     return { x: Math.max(-1, Math.min(1, v.x)), y: Math.max(-1, Math.min(1, v.y)) };
   }
 
-  // ───────────────────────────── acciones
+  // ───────────────────────────── actions
 
   undo(gestureId) {
     this.pyramid.removeGesture(gestureId);
@@ -519,16 +524,16 @@ export class Stage {
     this.particles.clear();
   }
 
-  // ───────────────────────────── bucle
+  // ───────────────────────────── loop
 
   update(dt, t, now) {
-    // entrada inicial: de 0.94 a 1 con ease-out, nunca desde escala 0
+    // intro: the scale goes from 0.94 to 1 with ease-out, never from scale 0
     if (this.introStart === null) this.introStart = now;
     const introT = reducedMotion() ? 1 : clamp((now - this.introStart - 120) / 1200, 0, 1);
     this.intro = easeOut(introT);
     this.pyramid.root.scale.setScalar(lerp(0.94, 1, this.intro));
 
-    // borrado: las caras se apagan y vuelven vacías
+    // clearing: the faces fade out and come back empty
     let clearFade = 1;
     if (this.locked) {
       const ct = clamp((now - this.clearStart) / 300, 0, 1);
@@ -539,13 +544,13 @@ export class Stage {
       }
     }
 
-    // giro automático por ejes (se frena al dibujar y al pausar)
+    // automatic rotation, per axis (slows down while drawing and when paused)
     const drawing = this.mode === 'draw';
     const target = this.paused ? 0 : drawing ? 0.35 : 1;
     this.autoFactor = damp(this.autoFactor, target, drawing ? 5 : 2.2, dt);
     this.angles.addScaledVector(this.axisSpeeds, this.autoFactor * dt);
 
-    // giro manual con inercia
+    // manual rotation with inertia
     if (this.mode !== 'rotate' && !this.externalDrag) {
       this.userOmega.multiplyScalar(Math.exp(-1.7 * dt));
       const angle = this.userOmega.length() * dt;
@@ -561,7 +566,7 @@ export class Stage {
     this.stars.rotation.y = t * 0.004;
     this.scene.updateMatrixWorld();
 
-    // lápiz
+    // pencil
     let hit = null;
     if (this.pointer.inside && !this.locked && (this.mode === 'draw' || (!this.mode && this.hoverLight < 0))) hit = this._raycast();
     if (this.mode === 'draw') {
@@ -575,7 +580,7 @@ export class Stage {
     }
     this._updateCursor(hit, dt);
 
-    // estados de las caras (para la interfaz y, más adelante, el sonido)
+    // face states (for the interface and the sound)
     this._normalMatrix.getNormalMatrix(this.pyramid.group.matrixWorld);
     const toCam = this._tmpV;
     for (const face of this.pyramid.faces) {
@@ -628,7 +633,7 @@ export class Stage {
       this.cursor.scale.setScalar(Math.max(radius * 1.25, 0.012));
       this.cursor.visible = true;
     }
-    // aparece rápido, se va un poco más lento
+    // appears quickly, fades out a little more slowly
     this.cursorOpacity = damp(this.cursorOpacity, show ? (this.mode === 'draw' ? 0.35 : 0.7) : 0, show ? 22 : 10, dt);
     this.cursorMat.opacity = this.cursorOpacity;
     if (this.cursorOpacity < 0.01 && !show) this.cursor.visible = false;

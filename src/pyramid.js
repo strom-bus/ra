@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
-// Pirámide de base triangular (tetraedro regular): 3 lados + base, las 4 caras iguales.
-// Al girar en varios ejes la base acaba haciendo de lado y viceversa.
-// Cada cara tiene su propio lienzo (canvas) donde se dibuja.
+// Pyramid with a triangular base (a regular tetrahedron): 3 sides + base, all 4 faces identical.
+// As it rotates about several axes, the base ends up acting as a side and vice versa.
+// Each face has its own canvas to draw on.
 
 export const FACE_NAMES = ['I', 'II', 'III', 'IV'];
 export const TEX = 1024;
@@ -12,7 +12,7 @@ const SIDE = 1 - 2 * MARGIN;
 const TRI_H = (SIDE * Math.sqrt(3)) / 2;
 const V0 = (1 - TRI_H) / 2;
 const V1 = V0 + TRI_H;
-// UV del triángulo inscrito en el lienzo: vértice superior, abajo-izquierda, abajo-derecha
+// UVs of the triangle inscribed in the canvas: top vertex, bottom-left, bottom-right
 const UV = [
   [0.5, V1],
   [MARGIN, V0],
@@ -23,7 +23,7 @@ const TRI_AREA_PX = ((SIDE * TEX) ** 2 * Math.sqrt(3)) / 4;
 
 const FILL_BASE = 0.022;
 
-// vértices del tetraedro regular (circunradio 1): ápice arriba y los tres de la base
+// vertices of the regular tetrahedron (circumradius 1): apex on top, then the three base vertices
 function tetraVertices() {
   const r = Math.sqrt(8) / 3;
   const apex = new THREE.Vector3(0, 1, 0);
@@ -34,7 +34,7 @@ function tetraVertices() {
   return [apex, ...base];
 }
 
-// las cuatro caras (la última es la base), en el orden de FACE_NAMES
+// the four faces (the last one is the base), in FACE_NAMES order
 function faceTris([apex, b0, b1, b2]) {
   return [
     [apex, b0, b1],
@@ -44,7 +44,7 @@ function faceTris([apex, b0, b1, b2]) {
   ];
 }
 
-// triángulo de una cara con sus UV (el lienzo de la cara) y su normal hacia fuera
+// a face's triangle with its UVs (the face's canvas) and its outward normal
 function faceGeometry([a, b, c]) {
   const center = new THREE.Vector3().add(a).add(b).add(c).divideScalar(3);
   const normal = new THREE.Vector3()
@@ -70,9 +70,9 @@ function edgeGeometry(v) {
   return new THREE.BufferGeometry().setFromPoints(pts);
 }
 
-// La pirámide para las vistas de la forma: aristas, caras tenues y, si se le dan los
-// lienzos de las caras (inkTextures), los trazos. setOpacity y setInkOpacity (0..1) los
-// hacen aparecer y desaparecer por separado.
+// The pyramid for the form views: edges, faint faces and, when it is given the face canvases
+// (inkTextures), the strokes. setOpacity and setInkOpacity (0..1) fade the pyramid and the
+// strokes in and out separately.
 export function createPyramidFrame(inkTextures = null) {
   const v = tetraVertices();
   const group = new THREE.Group();
@@ -129,12 +129,12 @@ export function createPyramidFrame(inkTextures = null) {
 
 export class Pyramid {
   constructor() {
-    // Tiempo de vida de la tinta: cada punto del trazo pertenece a un grano (p.sp).
-    // Cuando el grano se desprende, su tinta se desvanece y después desaparece.
-    this.inkFade = new Map(); // id de grano → { start, dur }
+    // Ink lifetime: every stroke point belongs to a splat (p.sp).
+    // When the splat breaks off, its ink fades out and then disappears.
+    this.inkFade = new Map(); // splat id → { start, dur }
     this.deadInk = new Set();
-    this.root = new THREE.Group();  // flota
-    this.group = new THREE.Group(); // gira
+    this.root = new THREE.Group();  // floats
+    this.group = new THREE.Group(); // rotates
     this.root.add(this.group);
 
     this.vertices = tetraVertices();
@@ -150,8 +150,8 @@ export class Pyramid {
 
     this.faces = faceTris(this.vertices).map((tri, i) => this._buildFace(i, tri));
     this.inkMeshes = this.faces.map((f) => f.ink);
-    // vecinas: neighbors[k] es la cara que comparte la arista opuesta al vértice k
-    // (en el orden de la geometría de la cara, el mismo de hit.barycoord)
+    // neighbors: neighbors[k] is the face that shares the edge opposite vertex k
+    // (in the vertex order of the face's geometry, the same one hit.barycoord uses)
     const corners = this.faces.map((f) => {
       const a = f.ink.geometry.attributes.position;
       return [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(a, k));
@@ -232,9 +232,9 @@ export class Pyramid {
       inkBackMat,
       strokes: [],
       inkArea: 0,
-      fadingUntil: 0,  // hay tinta desvaneciéndose hasta este momento
+      fadingUntil: 0,  // ink keeps fading until this time
       lastRedraw: 0,
-      highlight: 0,    // 0..1, animado desde fuera
+      highlight: 0,    // 0..1, animated from outside
     };
     this.redraw(face);
     return face;
@@ -261,7 +261,7 @@ export class Pyramid {
     return stroke;
   }
 
-  // Devuelve el punto (quien dibuja le asigna su grano en p.sp).
+  // Returns the point (the caller assigns its splat in p.sp).
   addPoint(face, stroke, x, y, w) {
     const pts = stroke.pts;
     const prev = pts[pts.length - 1];
@@ -274,7 +274,7 @@ export class Pyramid {
     return p;
   }
 
-  // Los granos ids se desprendieron: su tinta se desvanece en dur ms.
+  // The splats in `ids` broke off: their ink (on the faces in `faces`) fades over `dur` ms.
   fadeInk(ids, faces, now, dur) {
     for (const id of ids) this.inkFade.set(id, { start: now, dur });
     for (const i of faces) {
@@ -283,7 +283,7 @@ export class Pyramid {
     }
   }
 
-  // Cada cuadro: repinta las caras con tinta desvaneciéndose (unas 30 veces por segundo).
+  // Every frame: repaints the faces that have fading ink (about 30 times per second).
   updateInk(now) {
     for (const [id, f] of this.inkFade) {
       if (now - f.start >= f.dur) {
@@ -319,7 +319,7 @@ export class Pyramid {
     face.texture.needsUpdate = true;
   }
 
-  // quita los trazos de un gesto y repinta las caras que tocaba
+  // removes a gesture's strokes and repaints the faces it touched
   removeGesture(gesture) {
     for (const face of this.faces) {
       const before = face.strokes.length;
@@ -328,7 +328,7 @@ export class Pyramid {
     }
   }
 
-  // Los trazos para otra ventana: puntos (x, y, w, grano) y qué tinta se desvanece.
+  // The strokes for another window: points (x, y, w, splat) and which ink is fading.
   snapshot(now) {
     return {
       faces: this.faces.map((f) => f.strokes.map((s) => ({ gesture: s.gesture, pts: s.pts.map((p) => [p.x, p.y, p.w, p.sp]) }))),
@@ -368,7 +368,7 @@ export class Pyramid {
     face.lastRedraw = now;
     ctx.clearRect(0, 0, TEX, TEX);
 
-    // número de la cara, discreto, junto al borde inferior
+    // the face's number, discreet, next to the bottom edge
     ctx.save();
     ctx.fillStyle = 'rgba(255,255,255,0.38)';
     ctx.font = '500 26px ui-monospace, "SF Mono", Menlo, monospace';
@@ -377,7 +377,7 @@ export class Pyramid {
     ctx.fillText(face.name, TEX / 2, (1 - (V0 + 0.05)) * TEX);
     ctx.restore();
 
-    // los trazos cuya tinta ya se fue del todo desaparecen
+    // strokes whose ink is completely gone are removed
     face.strokes = face.strokes.filter((stroke) => {
       const gone = stroke.pts.length > 0 && stroke.pts.every((p) => p.sp != null && this.deadInk.has(p.sp));
       if (gone) for (const p of stroke.pts) this.deadInk.delete(p.sp);
@@ -417,7 +417,7 @@ export class Pyramid {
     ctx.lineJoin = 'round';
   }
 
-  // Dibuja el tramo que añade el punto n (1-indexado) mientras se dibuja.
+  // Draws the segment that point n (1-indexed) adds, while the stroke is being drawn.
   _segment(face, pts, n, final) {
     const ctx = face.ctx;
     ctx.save();
@@ -427,11 +427,11 @@ export class Pyramid {
     ctx.restore();
   }
 
-  // El tramo del punto n, suavizado con cuadráticas por puntos medios.
+  // The segment for point n, smoothed with quadratic curves through the midpoints.
   _path(ctx, pts, n, final) {
     ctx.beginPath();
     if (final) {
-      if (n === 1) return; // el punto ya se dibujó
+      if (n === 1) return; // the dot is already drawn
       const a = pts[n - 2];
       const b = pts[n - 1];
       ctx.lineWidth = b.w;
@@ -460,7 +460,7 @@ export class Pyramid {
     }
   }
 
-  // Opacidad del relleno según hover/dibujo, y la entrada inicial.
+  // Fill opacity according to hover/drawing, and the intro.
   applyVisibility(intro) {
     for (const f of this.faces) {
       f.fillMat.opacity = (FILL_BASE + f.highlight * 0.05) * intro;

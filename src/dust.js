@@ -1,23 +1,23 @@
 import * as THREE from 'three';
 
-// Polvo: lo que queda de un pedazo que se desprende de la forma.
-// Cada trozo vuela junto (comparte dirección) y se va desmoronando por el camino.
-// Tres finales:
-//   deriva     se suelta despacio y acelera hacia los bordes de la pantalla
-//   explosión  sale de golpe desde la forma y frena, se apaga lejos
-//   implosión  se deshace un poco y cae hacia el centro, cada vez más rápido
-// "remolino" lo hace girar alrededor del eje de la vista y temblar; "partículas" fija el
-// tamaño (más grandes, menos). Todo el movimiento se calcula en la GPU a partir del
-// momento en que nació: por cuadro solo cambia el reloj. Es un anillo: si se llena, se
-// reemplaza lo más viejo.
+// Dust: what is left of a chunk that breaks off the form.
+// Each chunk flies together (its particles share a direction) and crumbles along the way.
+// Three endings:
+//   drift      comes loose slowly and accelerates toward the edges of the screen
+//   explosion  bursts out of the form and slows down, fading out far away
+//   implosion  comes apart a little and falls toward the center, faster and faster
+// "remolino" makes it spin around the view axis and tremble; "partículas" sets the size
+// (the larger the particles, the fewer of them). All the motion is computed on the GPU from
+// the moment the dust was born: per frame only the clock changes. It is a ring buffer: when
+// it fills up, the oldest particles are replaced.
 
 const VERT = /* glsl */ `
-  attribute vec3 aDir;      // camino del trozo (compartido por sus partículas)
-  attribute vec3 aScatter;  // cuánto se aparta la partícula del trozo al desmoronarse
+  attribute vec3 aDir;      // path of the chunk (shared by its particles)
+  attribute vec3 aScatter;  // how far the particle strays from the chunk as it crumbles
   attribute float aT0;
   attribute float aDur;
   attribute float aSeed;
-  attribute float aMode;    // 0 deriva · 1 explosión · 2 implosión
+  attribute float aMode;    // 0 drift · 1 explosion · 2 implosion
   attribute vec3 aColor;
   uniform float uTime;
   uniform float uPixelRatio;
@@ -34,10 +34,10 @@ const VERT = /* glsl */ `
       vAlpha = 0.0;
       return;
     }
-    float e;   // avance por el camino
-    float c;   // desmoronado
-    float sz;  // tamaño
-    float a;   // opacidad
+    float e;   // progress along the path
+    float c;   // crumbling
+    float sz;  // size
+    float a;   // opacity
     float spin = 1.0;
     if (aMode < 0.5) {
       e = t * t * (0.4 + 0.6 * t);
@@ -59,7 +59,7 @@ const VERT = /* glsl */ `
       spin = 1.8;
     }
     vec3 p = position + aDir * e + aScatter * c;
-    // remolino: gira alrededor del eje de la vista (más cuanto más avanzó) y tiembla
+    // swirl: spins around the view axis (more the further it has travelled) and trembles
     float ang = uSwirl * 2.6 * spin * e;
     float cs = cos(ang), sn = sin(ang);
     p.xy = mat2(cs, sn, -sn, cs) * p.xy;
@@ -68,7 +68,7 @@ const VERT = /* glsl */ `
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mv;
     float size = uSize * (0.55 + 0.9 * fract(aSeed * 7.13)) * sz;
-    // tamaño en píxeles a la distancia de la forma, con algo de perspectiva
+    // size in pixels at the form's distance, with a little perspective
     gl_PointSize = size * uPixelRatio * clamp(uRefDist / -mv.z, 0.5, 2.0);
     vAlpha = a * (0.55 + 0.45 * fract(aSeed * 3.7));
     vColor = aColor;
@@ -104,7 +104,7 @@ function randomUnit(v) {
   return v.normalize();
 }
 
-// tamaño de las partículas: el deslizador 0..100 va de ×¼ a ×4
+// particle size: the 0..100 slider goes from ×¼ to ×4
 export const dustSizeFactor = (size) => 2 ** ((size - 50) / 25);
 
 export class Dust {
@@ -126,7 +126,7 @@ export class Dust {
     this.seed = attr('aSeed', 1);
     this.mode = attr('aMode', 1);
     this.color = attr('aColor', 3);
-    this.t0.array.fill(-1e9); // vacías: ya terminaron
+    this.t0.array.fill(-1e9); // empty slots: already finished
     this.dur.array.fill(1);
     this.material = new THREE.ShaderMaterial({
       vertexShader: VERT,
@@ -144,27 +144,28 @@ export class Dust {
     this.points = new THREE.Points(g, this.material);
     this.points.frustumCulled = false;
     this.points.renderOrder = 6;
-    // resumen de lo que vuela, por trozo, para el sonido (sin recorrer las partículas)
+    // summary of what is flying, per chunk, for the sound (without walking the particles)
     this.clouds = [];
-    this.emitted = []; // trozos soltados desde la última vez que se leyó (takeEmitted)
-    this.track = false; // solo si alguien los lee
+    this.emitted = []; // chunks released since the last read (takeEmitted)
+    this.track = false; // only if someone reads them
   }
 
-  // Los trozos soltados desde la última lectura (y se olvidan).
+  // The chunks released since the last read (they are then forgotten).
   takeEmitted() {
     const list = this.emitted;
     this.emitted = [];
     return list;
   }
 
-  // Cuánto polvo se ve ahora (partículas × su opacidad, solo dentro de la pantalla) y
-  // dónde está en promedio (x de pantalla aproximada, -1..1). El sonido lo sigue.
+  // How much dust is visible right now (particles × their opacity, on screen only) and
+  // where it is on average (approximate screen x, -1..1). The sound follows it.
   cloud(now) {
     const t = now / 1000;
     let energy = 0, px = 0, w = 0;
     for (const c of this.clouds) {
       const u = (t - c.t0) / c.dur;
       if (u < 0 || u > 1) continue;
+      // the same fade (a) and travel (e) curves as the vertex shader: change them together
       let a, e;
       if (c.mode === 1) {
         a = 1 - smooth(0.4, 1, u);
@@ -178,13 +179,13 @@ export class Dust {
       }
       const x = c.x0 + c.dx * e;
       const y = c.y0 + c.dy * e;
-      if (Math.abs(x) > 1.05 || Math.abs(y) > 1.05) continue; // ya salió de la pantalla
+      if (Math.abs(x) > 1.05 || Math.abs(y) > 1.05) continue; // already off screen
       const k = c.n * a;
       energy += k;
       px += x * k;
       w += k;
     }
-    // se olvidan los que ya terminaron
+    // forget the ones that have finished
     if (this.clouds.length > 64) this.clouds = this.clouds.filter((c) => t < c.t0 + c.dur);
     return { energy, x: w > 0 ? Math.max(-1, Math.min(1, px / w)) : 0 };
   }
@@ -193,30 +194,30 @@ export class Dust {
     this.material.uniforms.uPixelRatio.value = r;
   }
 
-  // Suelta el polvo de este cuadro de la forma (field.dustFrame).
-  // matrix: de forma a mundo (el centro del mundo es el centro de la forma) ·
-  // halfView: media altura de la vista a la distancia de la forma · color: THREE.Color
+  // Releases the dust the form shed in this frame (field.dustFrame).
+  // matrix: form to world (the center of the world is the center of the form) ·
+  // halfView: half the height of the view at the form's distance · color: THREE.Color
   emit(field, matrix, { now, halfView, color }) {
     const { pts, groups } = field.dustFrame;
     if (!pts.length) return;
     const death = field.death;
     const mode = MODE[death.mode] ?? 0;
     const dur = field.dustMs / 1000;
-    // el coral revienta y el cristal se quiebra: su polvo sale todo junto
+    // coral bursts and crystal shatters: their dust comes out all at once
     const detach = (field.style === 'coral' || field.style === 'crystal' ? field.breakMs : field.detachMs) / 1000;
-    // partículas más grandes, menos (y al revés), para que el polvo pese parecido
+    // larger particles, fewer of them (and vice versa), so the dust weighs about the same
     const density = Math.min(3, Math.max(0.12, dustSizeFactor(death.size) ** -1.5));
     const P = this.pos.array, D = this.dir.array, X = this.scatter.array, T = this.t0.array;
     const U = this.dur.array, S = this.seed.array, M = this.mode.array, C = this.color.array;
     const first = this.next;
     let written = 0;
     const halfH = halfView;
-    const dist = halfView * 2.3;    // cuánto viaja el polvo: hasta salir de la pantalla
-    const halfW = halfH * 1.6;      // media anchura, aproximada
+    const dist = halfView * 2.3;    // how far the dust travels: far enough to leave the screen
+    const halfW = halfH * 1.6;      // half the width of the view, approximately
     for (let q = 0; q < groups.length; q += 3) {
       const groupStart = written;
       const start = groups[q], count = groups[q + 1], key = groups[q + 2];
-      // centro del trozo y su dirección: hacia fuera, torcida según el trozo
+      // center of the chunk and its direction: outwards, skewed differently for each chunk
       _c.set(0, 0, 0);
       for (let k = start; k < start + count; k++) _c.add(_p.set(pts[k * 3], pts[k * 3 + 1], pts[k * 3 + 2]));
       _c.multiplyScalar(1 / Math.max(1, count)).applyMatrix4(matrix);
@@ -241,7 +242,7 @@ export class Dust {
           randomUnit(_r);
           let dx, dy, dz, sx, sy, sz, t0, d;
           if (mode === 1) {
-            // explosión: el trozo sale de golpe, revienta y frena dentro de la vista
+            // explosion: the chunk shoots out, bursts and slows down within the view
             const len = dist * 0.42 * (0.75 + Math.random() * 0.5);
             dx = _g.x * len; dy = _g.y * len; dz = _g.z * len;
             const burst = dist * 0.26 * Math.cbrt(Math.random());
@@ -249,7 +250,7 @@ export class Dust {
             t0 = Math.random() * Math.min(detach * 0.15, dur * 0.1);
             d = dur * 0.7 * (0.8 + Math.random() * 0.4);
           } else if (mode === 2) {
-            // implosión: hacia el centro; primero se esponja un poco
+            // implosion: toward the center; it puffs up a little first
             const k2 = 0.97 + Math.random() * 0.03;
             dx = -_p.x * k2; dy = -_p.y * k2; dz = -_p.z * k2;
             const rad = Math.max(0.05, _p.length()) * 0.35;
@@ -257,7 +258,7 @@ export class Dust {
             t0 = Math.random() * Math.min(detach * 0.6, dur * 0.4);
             d = dur * (0.8 + Math.random() * 0.4);
           } else {
-            // deriva: el trozo se va hacia el borde y se desmorona
+            // drift: the chunk heads for the edge and crumbles
             const len = dist * (0.9 + Math.random() * 0.2);
             dx = _g.x * len; dy = _g.y * len; dz = _g.z * len;
             sx = _r.x * dist * 0.28; sy = _r.y * dist * 0.28; sz = _r.z * dist * 0.28;
@@ -274,7 +275,7 @@ export class Dust {
           C[i * 3] = color.r * l; C[i * 3 + 1] = color.g * l; C[i * 3 + 2] = color.b * l;
         }
       }
-      // el trozo, resumido para el sonido: cuándo, cuánto y hacia dónde va en la pantalla
+      // the chunk, summarized for the sound: when, how much and where it is heading on screen
       const n = written - groupStart;
       if (n > 0) {
         const reach = dist * (mode === 1 ? 0.42 : 1);
@@ -289,7 +290,7 @@ export class Dust {
       }
     }
     if (!written) return;
-    // subir solo lo que cambió (puede dar la vuelta al anillo)
+    // upload only what changed (the range may wrap around the ring)
     for (const a of [this.pos, this.dir, this.scatter, this.t0, this.dur, this.seed, this.mode, this.color]) {
       a.clearUpdateRanges();
       const s = a.itemSize;
@@ -303,8 +304,8 @@ export class Dust {
     }
   }
 
-  // now: reloj (ms) · refDist: distancia de la cámara a la forma · death: field.death
-  // (el tamaño y el remolino cambian también el polvo que ya está volando)
+  // now: clock (ms) · refDist: distance from the camera to the form · death: field.death
+  // (size and swirl also change the dust that is already flying)
   update(now, refDist, death) {
     const u = this.material.uniforms;
     u.uTime.value = now / 1000;

@@ -1,15 +1,15 @@
 import { FACE_NAMES } from './pyramid.js';
 import { EASE_OUT_CSS, reducedMotion } from './motion.js';
 
-// Panel lateral: el estado de cada cara, las pestañas de controles (forma, giro, luces,
-// vida, sonido) y los botones, con "mantener para borrar".
+// Side panel: the state of each face, the control tabs ("forma", "giro", "luz a", "luz b",
+// "vida", "sonido") and the buttons, including "mantener para borrar".
 
-const HOLD_MS = 1100; // la misma duración que la transición de .hold-fill en style.css
+const HOLD_MS = 1100; // the same duration as the .hold-fill transition in style.css
 
-// el papel de una cara según hacia dónde mira, como se muestra en la lista
+// the role of a face, given the direction it points, as shown in the list
 const ROLE_LABEL = { top: 'arriba', side: 'lado', bottom: 'abajo' };
 
-// Tiempo de vida: deslizador logarítmico de 1 s a 5 min.
+// Lifetime: logarithmic slider from 1 s to 5 min.
 const LIFE_MIN = 1000;
 const LIFE_MAX = 300000;
 export const lifeFromSlider = (v) => LIFE_MIN * (LIFE_MAX / LIFE_MIN) ** (v / 1000);
@@ -23,11 +23,11 @@ export function formatLife(ms) {
 
 export function createUI({
   onStyle, onDetail, onLook, onAxes, onLights, onBrush, onLife, onDeath,
-  onSound, onVolume, onFx, onPause, onUndo, onClear, onPopout,
+  onSound, onVolume, onFx, onBreath, onPause, onUndo, onClear, onPopout,
 }) {
   const $ = (id) => document.getElementById(id);
 
-  // ── pestañas (forma / giro / luz a / luz b / vida / sonido)
+  // ── tabs ("forma" / "giro" / "luz a" / "luz b" / "vida" / "sonido")
   const tabs = $('tabs');
   const tabBtns = [...tabs.querySelectorAll('[role="tab"]')];
   const selectTab = (name, focus = false) => {
@@ -52,7 +52,7 @@ export function createUI({
     selectTab(next.dataset.tab, true);
   });
 
-  // deslizador con su valor a la derecha
+  // slider with its value on the right
   const bindRange = (id, format, onInput) => {
     const input = $(id);
     const out = $(`${id}-out`);
@@ -67,7 +67,7 @@ export function createUI({
   };
   const hsl = (h, s) => `hsl(${h} ${Math.round(s * 100)}% ${Math.round((1 - 0.5 * s) * 100)}%)`;
 
-  // ── filas de caras
+  // ── face rows
   const list = $('faces');
   const rows = FACE_NAMES.map((name, i) => {
     const li = document.createElement('li');
@@ -89,15 +89,15 @@ export function createUI({
       act: li.querySelector('.meter-act'),
       ink: li.querySelector('.face-ink'),
       note: li.querySelector('.face-sound'),
-      // lo último pintado en la fila, para no tocar el DOM si no cambió
+      // what was last painted in the row, so the DOM is not touched when nothing changed
       last: {
         role: 'side', ink: -1, inkText: '', act: -1, back: null, drawing: null, note: '', sounding: null,
       },
     };
   });
 
-  // ── grupo de opciones con un indicador que se desliza (estilo, final, efecto, onda)
-  // attr: el data-* de cada botón que lleva su valor
+  // ── option group with a sliding indicator (style, ending, effect, ring waveform)
+  // attr: the data-* attribute of each button that holds its value
   const bindSegmented = (id, attr, onSelect) => {
     const group = $(id);
     const btns = [...group.querySelectorAll('button')];
@@ -122,15 +122,29 @@ export function createUI({
     return group;
   };
 
-  // ── estilo de la forma (orgánico / cristal / coral)
-  const styleGroup = bindSegmented('style', 'style', (style) => onStyle(style));
+  // ── style of the form ("orgánico" / "cristal" / "coral")
+  const styleGroup = bindSegmented('style', 'style', (style) => {
+    breathRow.classList.toggle('is-off', style !== 'organic');
+    onStyle(style);
+  });
 
-  // ── deslizadores
+  // ── breathing: the organic surface moves with the sound level. Only that style
+  // breathes, so the control shows only while it is selected
+  const breathRow = $('breath-row');
+  const breathBtn = $('breath-toggle');
+  breathBtn.addEventListener('click', () => {
+    const on = breathBtn.getAttribute('aria-pressed') !== 'true';
+    breathBtn.setAttribute('aria-pressed', String(on));
+    breathBtn.textContent = on ? 'encendida' : 'apagada';
+    onBreath(on);
+  });
+
+  // ── sliders
   const detail = $('detail');
   const detailOut = $('detail-out');
   detail.addEventListener('input', () => onDetail(Number(detail.value)));
 
-  // ── color y transparencia del resultado
+  // ── color and transparency of the result
   const hue = $('hue');
   const sat = $('sat');
   const satOut = $('sat-out');
@@ -147,7 +161,7 @@ export function createUI({
     swatch.style.background = hsl(h, s);
   };
   hue.addEventListener('input', () => {
-    // mover el tono con saturación 0 no cambiaría nada: se da algo de color
+    // moving "tono" with "saturación" at 0 would change nothing, so this adds some color
     if (Number(sat.value) === 0) {
       sat.value = '70';
       satOut.textContent = sat.value;
@@ -166,12 +180,12 @@ export function createUI({
   });
   paintSwatch();
 
-  // ── giro por ejes (-100..100: velocidad y sentido)
+  // ── rotation per axis (-100..100: speed and direction)
   const axisIds = ['rot-x', 'rot-y', 'rot-z'];
   const readAxes = () => axisIds.map((id) => Number($(id).value));
   for (const id of axisIds) bindRange(id, null, () => onAxes(readAxes()));
 
-  // ── luces
+  // ── lights
   const readLight = (i) => ({
     hue: Number($(`light${i}-hue`).value),
     sat: Number($(`light${i}-sat`).value) / 100,
@@ -197,7 +211,7 @@ export function createUI({
     };
     const satCtl = bindRange(`light${i}-sat`, null, changed);
     $(`light${i}-hue`).addEventListener('input', () => {
-      // igual que en la forma: mover el tono con saturación 0 da algo de color
+      // same as for the form: moving "tono" with "saturación" at 0 adds some color
       if (Number(satCtl.input.value) === 0) {
         satCtl.input.value = '70';
         satCtl.paint();
@@ -211,18 +225,18 @@ export function createUI({
     };
     bindRange(`light${i}-orbit`, null, changed);
     bindRange(`light${i}-arc`, null, changed);
-    // mientras se sostiene un deslizador de posición, el movimiento de esa luz espera
+    // while a position slider is held, that light's movement waits
     for (const el of [lightPos[i].az.input, lightPos[i].el.input]) {
       el.addEventListener('pointerdown', () => (holdingLight[i] = true));
     }
     paintLightSwatch(i);
   }
 
-  // ── tiempo de vida
+  // ── lifetime
   const life = bindRange('life', (v) => formatLife(lifeFromSlider(v)), (v) => onLife(lifeFromSlider(v)));
   life.paint();
 
-  // ── muerte del dibujo: cómo termina, trozos, partículas, desprendimiento, vuelo, remolino
+  // ── death of the drawing: how it ends, chunks, particles, detachment, flight, swirl
   const deathKeys = ['chunk', 'size', 'detach', 'flight', 'swirl'];
   const deathMode = bindSegmented('death-mode', 'mode', () => onDeath(readDeath()));
   const readDeath = () => {
@@ -239,7 +253,7 @@ export function createUI({
     onBrush(Number(brush.value));
   });
 
-  // ── sonido
+  // ── sound
   const soundBtn = $('sound-toggle');
   soundBtn.addEventListener('click', () => {
     const on = soundBtn.getAttribute('aria-pressed') !== 'true';
@@ -249,8 +263,8 @@ export function createUI({
   });
   const volume = bindRange('volume', null, (v) => onVolume(v / 100));
 
-  // ── efectos (pestaña sonido): eq · metal · anillo · delay · reverb, uno a la vista.
-  // Parten neutros (mezclas en 0, eq plano)
+  // ── effects ("sonido" tab): "eq" · "metal" · "anillo" · "delay" · "reverb", one visible
+  // at a time. They start neutral (mixes at 0, flat eq)
   const fxPanels = ['eq', 'metal', 'ring', 'delay', 'reverb'];
   bindSegmented('fx-pick', 'fx', (name) => {
     for (const n of fxPanels) $(`fx-${n}`).classList.toggle('is-active', n === name);
@@ -259,7 +273,7 @@ export function createUI({
   const signed = (v) => (v > 0 ? `+${v}` : String(v));
   const delayTime = (v) => 0.03 * 40 ** (v / 100); // 30 ms … 1.2 s
   const verbSize = (v) => 0.4 * 25 ** (v / 100);   // 0.4 … 10 s
-  // mientras se enlazan los controles, y durante "restablecer", no se avisa
+  // while the controls are being bound, and during "restablecer", nothing is reported
   let fxReady = false;
   const emitFx = () => {
     if (fxReady) onFx?.(readFx());
@@ -281,7 +295,7 @@ export function createUI({
     bindRange('fx-verb-tone', null, emitFx),
   ];
   const ringWave = bindSegmented('fx-ring-wave', 'wave', emitFx);
-  // mezclas, resonancia y tonos van de 0 a 1; las octavas, en octavas; el eq, en dB
+  // mixes, resonance and tones go from 0 to 1; the octaves are in octaves; the eq, in dB
   function readFx() {
     return {
       eq: [0, 1, 2, 3, 4].map((i) => num(`fx-eq${i}`)),
@@ -305,7 +319,7 @@ export function createUI({
       },
     };
   }
-  // restablecer: todo a como suena sin efectos
+  // "restablecer": everything back to how it sounds without effects
   $('fx-reset').addEventListener('click', () => {
     fxReady = false;
     for (const r of fxRanges) {
@@ -317,11 +331,11 @@ export function createUI({
     emitFx();
   });
   fxReady = true;
-  // la nota a la que están afinados el metal y el anillo (la fija update)
+  // the note that "metal" and "anillo" are tuned to (update sets it)
   const fxNotes = { metal: $('fx-metal-note'), ring: $('fx-ring-note') };
   const fxNoteLast = { metal: '', ring: '' };
 
-  // ── botones
+  // ── buttons
   const pauseBtn = $('pause');
   pauseBtn.addEventListener('click', () => onPause());
   $('undo').addEventListener('click', () => onUndo());
@@ -329,7 +343,7 @@ export function createUI({
   const popBtn = $('popout');
   popBtn.addEventListener('click', () => onPopout());
 
-  // ── mantener para borrar
+  // ── the "mantener para borrar" button (hold to clear)
   const clearBtn = $('clear');
   let holdTimer = null;
   const startHold = () => {
@@ -338,7 +352,7 @@ export function createUI({
     holdTimer = setTimeout(() => {
       holdTimer = null;
       onClear();
-      // deja el relleno completo un instante y vuelve
+      // leaves the fill complete for a moment, then resets it
       setTimeout(() => clearBtn.classList.remove('is-holding'), 140);
     }, HOLD_MS);
   };
@@ -365,7 +379,7 @@ export function createUI({
   });
   clearBtn.addEventListener('blur', cancelHold);
 
-  // ── forma
+  // ── form
   const formView = $('form-view');
   const statPoints = $('stat-points');
   const statFaces = $('stat-faces');
@@ -391,7 +405,7 @@ export function createUI({
 
     readLights,
 
-    // una luz arrastrada en la escena: se abre su pestaña y sus deslizadores la siguen
+    // a light dragged in the scene: its tab opens and its sliders follow it
     showLight(i) {
       selectTab(i === 0 ? 'light-a' : 'light-b');
     },
@@ -425,7 +439,7 @@ export function createUI({
     },
 
     update(faces, { points, empty, triangles, notes, levels, tune }) {
-      // la nota a la que se afinan el metalizador y el anillo (sigue a la cara)
+      // the note that "metal" and "anillo" tune to (it follows the face)
       if (tune) {
         for (const k of ['metal', 'ring']) {
           if (tune[k] !== fxNoteLast[k]) {
@@ -449,7 +463,7 @@ export function createUI({
         if (f.role !== L.role) {
           L.role = f.role;
           r.role.textContent = ROLE_LABEL[f.role];
-          // cambio de palabra con un fundido breve y algo de desenfoque
+          // the word changes with a short fade and a little blur
           if (!reducedMotion()) {
             r.role.animate(
               [

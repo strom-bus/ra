@@ -1,7 +1,7 @@
 {
   "name": "ra",
   "version": "1.0.0",
-  "description": "Pirámide de dibujo que proyecta una forma 3D (y, más adelante, sonido)",
+  "description": "Draw on a tumbling pyramid: the strokes become a 3D form, and everything you see makes sound",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

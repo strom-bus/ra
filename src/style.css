@@ -1,6 +1,7 @@
-/* RA — blanco y negro, sin iconos.
-   Movimiento: ease-out fuerte para entradas y respuestas, duraciones cortas,
-   solo transform / opacity / clip-path, hover solo con puntero fino. */
+/* RA — black and white, no icons.
+   Motion: strong ease-out for entrances and responses, short durations, only properties that
+   do not move the layout (transform, opacity, clip-path, filter, colors), hover only with a
+   fine pointer. */
 
 :root {
   --bg: #000;
@@ -45,7 +46,7 @@ canvas {
   height: 100%;
 }
 
-/* ───────────── estructura */
+/* ───────────── structure */
 
 .app {
   display: grid;
@@ -74,7 +75,7 @@ canvas {
   display: none;
 }
 
-/* ───────────── tipografía */
+/* ───────────── typography */
 
 .label {
   font-size: 10.5px;
@@ -137,7 +138,7 @@ canvas {
   transition: opacity 600ms var(--ease-out);
 }
 
-/* firma, la misma que en Castill_ÓN */
+/* the signature at the foot of the stage */
 .colophon {
   position: absolute;
   left: 0;
@@ -177,7 +178,7 @@ body.has-drawn .hint {
   opacity: 0;
 }
 
-/* ───────────── paneles */
+/* ───────────── panels */
 
 .panel {
   display: flex;
@@ -218,7 +219,7 @@ body.has-drawn .hint {
   transition-delay: 250ms;
 }
 
-/* con las guías visibles, el aviso no tapa la pirámide */
+/* with the guides visible, the notice does not cover the pyramid */
 .form-view.is-empty.has-guides .empty-note {
   opacity: 0;
   transition-delay: 0ms;
@@ -229,7 +230,7 @@ body.has-drawn .hint {
   justify-content: space-between;
 }
 
-/* ───────────── caras */
+/* ───────────── faces */
 
 .faces {
   list-style: none;
@@ -265,7 +266,7 @@ body.has-drawn .hint {
   overflow: hidden;
 }
 
-/* inversión al dibujar: la cara activa se vuelve blanca */
+/* inversion while drawing: the active face turns white */
 .face-name::before {
   content: '';
   position: absolute;
@@ -327,16 +328,12 @@ body.has-drawn .hint {
   transition: color 160ms var(--ease-out);
 }
 
-/* la nota se enciende cuando su banda suena */
+/* the note lights up while its band is sounding */
 .face.is-sounding .face-sound {
   color: var(--fg);
 }
 
-#sound-toggle[aria-pressed='false'] {
-  color: var(--dim);
-}
-
-/* ───────────── controles */
+/* ───────────── controls */
 
 .controls {
   gap: 11px;
@@ -349,13 +346,13 @@ body.has-drawn .hint {
   gap: 12px;
 }
 
-/* valores más largos ("1.5 min") */
+/* longer values ("1.5 min") */
 .control-wide {
   grid-template-columns: 84px 1fr 52px;
 }
 
-/* pestañas: subrayado que se desliza; el contenido se funde sin mover nada
-   (los paneles están apilados en la misma celda: la altura no cambia) */
+/* tabs: a sliding underline; the content cross-fades without moving anything
+   (the panels are stacked in the same cell: the height does not change) */
 .tabs {
   position: relative;
   display: grid;
@@ -430,7 +427,8 @@ body.has-drawn .hint {
   letter-spacing: 0.04em;
 }
 
-/* selector de estilo: la pastilla blanca se desliza, el texto se invierte */
+/* segmented selector, used by four groups (style, ending, effect, ring waveform): the white
+   pill slides and the text inverts */
 .segmented {
   grid-column: 2 / -1;
   position: relative;
@@ -459,12 +457,12 @@ body.has-drawn .hint {
   color: var(--bg);
 }
 
-/* "implosión" y "explosión" son largas: algo menos de espacio entre letras */
+/* "implosión" and "explosión" are long: slightly less letter spacing */
 #death-mode button {
   letter-spacing: 0.07em;
 }
 
-/* la onda del anillo, dibujada: toma el color del texto del botón */
+/* the ring waveform, drawn: it takes the color of the button text */
 .segmented .wave {
   display: block;
   width: 40px;
@@ -501,7 +499,7 @@ body.has-drawn .hint {
   transform: translateX(200%);
 }
 
-/* sonido: el selector de efectos (cinco, a todo el ancho) y la onda del anillo */
+/* sound: the effect selector (five options, full width) and the ring waveform */
 .fx-pick {
   grid-template-columns: repeat(5, 1fr);
 }
@@ -532,7 +530,7 @@ body.has-drawn .hint {
   grid-template-columns: 1fr;
 }
 
-/* muestra del tono elegido (el único color de la interfaz: es el del resultado) */
+/* swatch of the chosen hue (the only color in the UI: it is the color of the result) */
 .swatch {
   display: inline-block;
   width: 12px;
@@ -649,8 +647,8 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   overflow: hidden;
 }
 
-/* mantener para borrar: el relleno avanza lineal mientras se mantiene,
-   y vuelve rápido con ease-out si se suelta antes */
+/* "mantener para borrar": the fill advances linearly while the button is held,
+   and returns quickly with ease-out if it is released early */
 .hold-fill {
   position: absolute;
   inset: 0;
@@ -662,6 +660,7 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   transition: clip-path 200ms var(--ease-out);
 }
 
+/* 1100ms is the same duration as HOLD_MS in ui.js */
 .btn.hold.is-holding .hold-fill {
   clip-path: inset(0 0 0 0);
   transition: clip-path 1100ms linear;
@@ -686,6 +685,29 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   transition: text-decoration-color 160ms var(--ease-out);
 }
 
+/* a text button used as a switch: dim while off */
+.text-btn[aria-pressed='false'] {
+  color: var(--dim);
+}
+
+/* a control that belongs to one style only: it fades out, and keeps its place, while
+   another style is selected */
+.only-organic {
+  transition: opacity 200ms var(--ease-out), visibility 0s;
+}
+
+.only-organic.is-off {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 160ms var(--ease-out), visibility 0s 160ms;
+}
+
+/* in a control row it takes the slider's place: same height, starts at the same edge */
+.control .text-btn {
+  justify-self: start;
+  line-height: 20px;
+}
+
 .keys {
   margin: 2px 0 0;
 }
@@ -705,7 +727,7 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   }
 }
 
-/* ───────────── entrada escalonada */
+/* ───────────── staggered entrance */
 
 .enter {
   animation: enter 700ms var(--ease-out) both;
@@ -720,13 +742,13 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   }
 }
 
-/* .hint usa opacity para desaparecer: la animación no debe fijarla */
+/* .hint uses opacity to disappear: the animation must not pin it */
 .hint.enter,
 .viewer-hint.enter {
   animation-fill-mode: backwards;
 }
 
-/* ───────────── ventana de la forma */
+/* ───────────── form window */
 
 body.viewer .viewer-view {
   position: fixed;
@@ -756,7 +778,7 @@ body.viewer.is-fullscreen .viewer-hint {
   opacity: 0;
 }
 
-/* ───────────── pantallas estrechas */
+/* ───────────── narrow screens */
 
 @media (max-width: 860px) {
   html,

@@ -1,22 +1,22 @@
-// Estilo "cristal": la misma masa dibujada, pero construida como cristal de bismuto.
+// Crystal style: the same drawn mass, but built like a bismuth crystal.
 //
-// 1. El campo se discretiza en vóxeles alineados a los ejes (rejilla de R celdas).
-// 2. Las caras expuestas se fusionan en rectángulos grandes (greedy meshing):
-//    así aparecen las terrazas en escalera típicas del bismuto.
-// 3. Cada rectángulo se ahueca con escalones concéntricos (cristal tolva / hopper),
-//    más escalones cuanto más grande es la cara.
+// 1. The field is discretized into axis-aligned voxels (a grid of R cells per side).
+// 2. The exposed faces are merged into large rectangles (greedy meshing):
+//    this produces the staircase terraces typical of bismuth.
+// 3. Each rectangle is hollowed out with concentric steps (a hopper crystal),
+//    with more steps the larger the face.
 //
-// Todo se escribe en coordenadas locales de la pirámide.
+// Everything is written in local pyramid coordinates.
 
 const MAX_STEPS = 4;
-const MAX_DEPTH = 0.42; // profundidad total del hueco, en celdas (< 0.5: nunca atraviesa)
+const MAX_DEPTH = 0.42; // total depth of the hollow, in cells (< 0.5: it never goes through)
 
 export class CrystalBuilder {
   constructor() {
-    this.cap = 0;          // capacidad en vértices
+    this.cap = 0;          // capacity in vertices
     this.positions = null;
     this.normals = null;
-    this.count = 0;        // vértices escritos
+    this.count = 0;        // vertices written
     this.arraysChanged = false;
     this._grow(150000);
 
@@ -41,7 +41,7 @@ export class CrystalBuilder {
     this.arraysChanged = true;
   }
 
-  // source: campo fino (S³), extent: medio lado en unidades locales, R: celdas de cristal
+  // source: fine field (S³), extent: half side in local units, R: crystal cells per side
   build(source, S, extent, R, iso) {
     if (R !== this.R) {
       this.R = R;
@@ -52,21 +52,22 @@ export class CrystalBuilder {
       this.mid = new Int32Array(R);
     }
     const { occ, lo, hi, mid } = this;
+    // the field keeps a 2-cell border with no density (see _stamp in form.js)
     const span = (S - 5) / R;
     for (let i = 0; i < R; i++) {
       lo[i] = Math.max(0, Math.floor(2 + i * span));
       hi[i] = Math.min(S - 1, Math.ceil(2 + (i + 1) * span));
       mid[i] = Math.min(S - 1, Math.round(2 + (i + 0.5) * span));
     }
-    const core = iso * 2.4; // un trazo fino solo llena la celda si pasa su núcleo
+    const core = iso * 2.4; // a thin stroke only fills the cell if its core passes through it
 
-    // celda c ↔ coordenada local A·c + B
+    // cell c ↔ local coordinate A·c + B
     const sh = S / 2;
     this.A = (span * extent) / sh;
     this.B = ((2 - sh) / sh) * extent;
 
-    // ocupación: una celda está llena si su centro supera el umbral,
-    // o si dentro pasa el núcleo denso de un trazo (para no perder líneas finas)
+    // occupancy: a cell is full if its center exceeds the threshold,
+    // or if the dense core of a stroke passes through it (so that thin lines are not lost)
     const S2 = S * S;
     const R2 = R * R;
     let minI = R, minJ = R, minK = R, maxI = -1, maxJ = -1, maxK = -1;
@@ -119,7 +120,7 @@ export class CrystalBuilder {
       const v = (d + 2) % 3;
       for (let sign = 1; sign >= -1; sign -= 2) {
         for (let x = 0; x < R; x++) {
-          // máscara de caras expuestas en esta capa
+          // mask of the exposed faces in this layer
           const nx = x + sign;
           const neighborInside = nx >= 0 && nx < R;
           let n = 0;
@@ -132,7 +133,7 @@ export class CrystalBuilder {
               mask[n++] = a && !bOcc ? 1 : 0;
             }
           }
-          // fusión en rectángulos máximos
+          // merge into maximal rectangles
           for (let jv = 0; jv < R; jv++) {
             for (let iu = 0; iu < R; ) {
               const n0 = jv * R + iu;
@@ -161,7 +162,7 @@ export class CrystalBuilder {
     }
   }
 
-  // Un rectángulo de cara con huecos escalonados hacia el centro.
+  // A face rectangle with stepped hollows toward its center.
   _rect(d, u, v, sign, pd, u0, v0, w, h) {
     const m = Math.min(w, h);
     const steps = m >= 2 ? Math.min(MAX_STEPS, Math.floor(m * 0.75)) : 0;
@@ -185,13 +186,13 @@ export class CrystalBuilder {
       const z = k * dep;
       const z2 = z + dep;
 
-      // anillo plano (4 trapecios) a profundidad z
+      // flat ring (4 trapezoids) at depth z
       this._quad4(d, u, v, sign, pd, [a0, b0, z], [a1, b0, z], [c1, e0, z], [c0, e0, z], n);
       this._quad4(d, u, v, sign, pd, [c0, e1, z], [c1, e1, z], [a1, b1, z], [a0, b1, z], n);
       this._quad4(d, u, v, sign, pd, [a0, b0, z], [c0, e0, z], [c0, e1, z], [a0, b1, z], n);
       this._quad4(d, u, v, sign, pd, [c1, e0, z], [a1, b0, z], [a1, b1, z], [c1, e1, z], n);
 
-      // paredes del escalón, mirando hacia el centro del hueco
+      // walls of the step, facing the center of the hollow
       wall[0] = wall[1] = wall[2] = 0;
       wall[v] = 1;
       this._quad4(d, u, v, sign, pd, [c0, e0, z], [c1, e0, z], [c1, e0, z2], [c0, e0, z2], wall);
@@ -212,7 +213,7 @@ export class CrystalBuilder {
     this._quad4(d, u, v, sign, pd, [a0, b0, z], [a1, b0, z], [a1, b1, z], [a0, b1, z], n);
   }
 
-  // Cuatro esquinas (u, v, profundidad) → dos triángulos orientados según la normal.
+  // Four corners (u, v, depth) → two triangles oriented to match the normal.
   _quad4(d, u, v, sign, pd, q0, q1, q2, q3, n) {
     if (this.count + 6 > this.cap) this._grow(this.count + 6);
     const P = this._p;
@@ -225,7 +226,7 @@ export class CrystalBuilder {
       p[u] = q[0] * A + B;
       p[v] = q[1] * A + B;
     }
-    // orientación: si el triángulo mira al revés, se invierte el orden
+    // orientation: if the triangle faces the wrong way, the order is reversed
     const e1x = P[1][0] - P[0][0], e1y = P[1][1] - P[0][1], e1z = P[1][2] - P[0][2];
     const e2x = P[2][0] - P[0][0], e2y = P[2][1] - P[0][1], e2z = P[2][2] - P[0][2];
     const cx = e1y * e2z - e1z * e2y;

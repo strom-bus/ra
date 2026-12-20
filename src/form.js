@@ -6,49 +6,50 @@ import { clamp, easeOut, lerp } from './motion.js';
 
 const fract = (x) => x - Math.floor(x);
 
-// Campo escalar 3D que se va rellenando con lo que se dibuja en las caras.
-// Cada punto del trazo se proyecta hacia el centro de la pirámide y deposita
-// un "grano" de densidad (splat). El campo se guarda siempre a resolución fina;
-// de él se extrae la forma en uno de tres estilos:
+// A 3D scalar field that fills up with whatever is drawn on the faces.
+// Each stroke point is projected toward the center of the pyramid and deposits
+// a blob of density there (a splat). The field is always stored at fine resolution;
+// the form is extracted from it in one of three styles:
 //
-//   inflado — isosuperficie con marching cubes: orgánica, tipo globo.
-//             Con menos detalle se simplifica por agrupación de vértices:
-//             misma silueta, menos triángulos, caras planas (low poly).
-//   cristal — vóxeles alineados a los ejes, caras fusionadas y ahuecadas en
-//             escalones, como un cristal de bismuto. El detalle es el tamaño del grano.
-//   coral   — un coral ramificado que crece desde el centro hacia lo dibujado, con
-//             textura de poros. El detalle va de pocas ramas gruesas a muchas finas.
+//   organic — an isosurface built with marching cubes: balloon-like.
+//             With less detail it is simplified by vertex clustering:
+//             same silhouette, fewer triangles, flat faces (low poly).
+//   crystal — axis-aligned voxels, with faces merged and hollowed out in steps, like
+//             a bismuth crystal. The detail sets the size of the voxel cell (the grid
+//             has 6 to 36 cells per side).
+//   coral   — a branching coral that grows from the center toward what is drawn, with
+//             a pore texture. The detail goes from a few thick branches to many thin ones.
 //
-// Color y transparencia (tono, saturación, opacidad) se aplican a los tres estilos.
+// Color and transparency (hue, saturation, opacity) apply to all three styles.
 //
-// Tiempo de vida: cada trazo se parte en pedazos (unos granos seguidos). Cada pedazo
-// se desprende en algún momento entre el 30 % y el final de su vida: su densidad se
-// disuelve y deja polvo (dustFrame), que cada vista suelta hacia fuera. Lo decide la
-// ventana principal (age); la otra ventana solo aplica las muertes que recibe (killIds).
+// Lifetime: each stroke is split into chunks (a run of consecutive splats). Each chunk
+// breaks off at some point between 30% of its lifetime and the end: its density
+// dissolves and leaves dust (dustFrame), which each view releases outward. The main
+// window decides this (age); the other window only applies the deaths it receives (killIds).
 
 const ISO = 0.5;
-const GROW_MS = 320;       // cuánto tarda un grano en crecer por completo (casi todo en los primeros 150 ms)
-const CLEAR_MS = 420;      // disolución al borrar todo
-const STYLE_IN_MS = 420;   // entrada al cambiar de estilo
-const DEATH_MIN = 0.3;     // el primer pedazo se desprende al 30 % de la vida
-const CHUNK_MAX = 40;      // granos seguidos de un trazo que se desprenden juntos: un pedazo (1..40)
+const GROW_MS = 320;       // how long a splat takes to grow fully (most of it in the first 150 ms)
+const CLEAR_MS = 420;      // dissolve when everything is cleared
+const STYLE_IN_MS = 420;   // entrance when the style changes
+const DEATH_MIN = 0.3;     // the first chunk breaks off at 30% of the lifetime
+const CHUNK_MAX = 40;      // consecutive splats of a stroke that break off as one chunk (1..40)
 
-// Cómo muere el dibujo (valores de los deslizadores, 0..100):
+// How the drawing dies (slider values, 0..100):
 //   mode    'implosion' | 'drift' | 'explosion'
-//   chunk   tamaño de los trozos que se desprenden
-//   size    tamaño de las partículas del polvo
-//   detach  velocidad con la que se desprenden (lento … rápido)
-//   flight  velocidad con la que viaja el polvo (lento … rápido)
-//   swirl   remolino del polvo
+//   chunk   size of the chunks that break off
+//   size    size of the dust particles
+//   detach  how fast the chunks break off (slow … fast)
+//   flight  how fast the dust travels (slow … fast)
+//   swirl   swirl of the dust
 export const DEATH_DEFAULTS = { mode: 'drift', chunk: 44, size: 50, detach: 50, flight: 50, swirl: 25 };
 
 const chunkHash = (gesture, index) => fract(Math.sin(gesture * 12.9898 + index * 78.233) * 43758.5453);
 
 export const STYLES = ['organic', 'crystal', 'coral'];
-// Niveles del deslizador "detalle" (0 = más grueso, último = más fino), por estilo.
-//   inflado: tamaño de celda de agrupación (en unidades del campo, -1..1); 0 = suave
-//   cristal: celdas de la rejilla de vóxeles
-//   coral:   índice en CORAL_LEVELS
+// Levels of the "detalle" slider (0 = coarsest, last = finest), per style.
+//   organic: size of the clustering cell (in field units, -1..1); 0 = smooth
+//   crystal: cells per side of the voxel grid
+//   coral:   index into CORAL_LEVELS
 export const DETAIL = {
   organic: [0.36, 0.27, 0.2, 0.15, 0.11, 0.08, 0.055, 0],
   crystal: [6, 8, 10, 13, 16, 21, 28, 36],
@@ -58,19 +59,19 @@ export const DETAIL_MAX = DETAIL.organic.length - 1;
 
 export class FormField {
   constructor({ resolution = 64, extent = 0.85, maxPolyCount = 120000 } = {}) {
-    this.extent = extent; // medio lado del cubo del campo, en unidades de la pirámide
+    this.extent = extent; // half the side of the field's cube, in pyramid units
 
-    // campo fuente, siempre fino
+    // source field, always fine
     this.srcRes = resolution;
     this.srcHalf = resolution / 2;
     this.source = new Float32Array(resolution ** 3);
     this.iso = ISO;
 
-    // extractor del estilo inflado (no se pinta directamente: cada vista tiene su mesh)
+    // extractor for the organic style (never drawn directly: each view has its own mesh)
     this.mc = new MarchingCubes(resolution, new THREE.MeshBasicMaterial(), false, false, maxPolyCount);
-    this.mc.field = this.source; // el marching cubes lee directamente el campo fuente
+    this.mc.field = this.source; // marching cubes reads the source field directly
 
-    // salida low poly (misma capacidad que el marching cubes)
+    // low-poly output (same capacity as the marching cubes)
     this.lp = {
       positions: new Float32Array(this.mc.positionArray.length),
       normals: new Float32Array(this.mc.normalArray.length),
@@ -83,34 +84,35 @@ export class FormField {
     this._cCnt = new Uint32Array(maxPolyCount * 3);
     this._tris = new Set();
 
-    // extractores de los estilos cristal y coral
+    // extractors for the crystal and coral styles
     this.crystal = new CrystalBuilder();
     this.coral = new CoralBuilder();
-    this._coralEvents = []; // granos nuevos y muertos, en orden, para el coral
+    this._coralEvents = []; // new and dead splats, in order, for the coral
     this._coralReset = true;
-    this._coralBase = [];   // granos vivos cuando se pidió rehacer el coral
+    this._coralBase = [];   // splats alive when a coral rebuild was requested
 
-    // tiempo de vida
+    // lifetime
     this.lifetime = 30000;  // ms
     this.death = { ...DEATH_DEFAULTS };
     this._lifeNow = 0;
-    this.dying = [];        // granos que se están desprendiendo
-    // polvo acumulado desde el último update: pts (x, y, z, ...) y groups (inicio, cantidad,
-    // clave del trozo, ...) en partículas. Un trozo vuela junto aunque caiga en varios cuadros.
+    this.dying = [];        // splats that are breaking off
+    // dust accumulated since the last update: pts (x, y, z, ...) and groups (start, count,
+    // chunk key, ...), counted in particles. A chunk flies together even if it is spread
+    // over several frames.
     this.dust = { pts: [], groups: [] };
-    this.dustFrame = this.dust; // polvo de este cuadro, para las vistas
+    this.dustFrame = this.dust; // this frame's dust, for the views
     this._nextId = 0;
     this._gestureSeq = new Map();
 
-    // aspecto: tono 0..360, saturación 0..1, opacidad 0..1
+    // look: hue 0..360, saturation 0..1, opacity 0..1
     this.look = { hue: 200, sat: 0, opacity: 1 };
 
     this.style = 'organic';
     this.detail = DETAIL_MAX;
     this.styleChangedAt = -Infinity;
 
-    this.splats = [];   // todos los granos vivos (para deshacer y sincronizar)
-    this.pending = [];  // granos que todavía están creciendo
+    this.splats = [];   // every live splat (for undo and sync)
+    this.pending = [];  // splats that are still growing
     this.clearing = null;
     this.dirty = false;
 
@@ -122,12 +124,12 @@ export class FormField {
     return this.style === 'organic' && DETAIL.organic[this.detail] > 0;
   }
 
-  // valor para mostrar: nivel 1..8
+  // value to display: level 1..8
   get detailValue() {
     return this.detail + 1;
   }
 
-  // triángulos de la forma visible
+  // triangles in the visible form
   get triangles() {
     if (this.style === 'crystal') return this.crystal.count / 3;
     if (this.style === 'coral') return this.coral.count / 3;
@@ -138,8 +140,8 @@ export class FormField {
     return this.splats.length;
   }
 
-  // Cuánta forma hay: los granos vivos (según lo que crecieron) y lo que les queda a los
-  // que se están desprendiendo. Al borrar todo, nada. El sonido de fondo la sigue.
+  // How much form there is: the live splats (by how much they have grown) plus what is left
+  // of those breaking off. Nothing while everything is being cleared. The sound bed follows it.
   get mass() {
     if (this.clearing) return 0;
     let m = 0;
@@ -148,15 +150,15 @@ export class FormField {
     return m;
   }
 
-  // cuánto tarda un pedazo en disolverse y su polvo en irse: más vida, más lento;
-  // "desprende" y "vuelo" lo multiplican de ×4 (lento) a ×¼ (rápido)
+  // how long a chunk takes to dissolve and its dust to leave: the longer the lifetime, the
+  // slower; "desprende" and "vuelo" multiply it from ×4 (slow) to ×¼ (fast)
   get detachMs() {
     return clamp(this.lifetime * 0.05, 160, 2400) * 2 ** ((50 - this.death.detach) / 25);
   }
 
-  // coral y cristal: lo que tarda una rama suelta en reventar, o un trozo de cristal en
-  // quebrarse (y su polvo en salir), a la vez que suena. Corto: es un estallido;
-  // "desprende" lo estira o lo acorta un poco
+  // coral and crystal: how long a loose branch takes to burst, or a chunk of crystal to
+  // break (and its dust to come out), in time with its sound. Short: it is a burst;
+  // "desprende" stretches or shortens it a little
   get breakMs() {
     return clamp(this.detachMs * 0.1, 70, 240);
   }
@@ -165,7 +167,7 @@ export class FormField {
     return clamp(this.lifetime * 0.12, 1100, 15000) * 2 ** ((50 - this.death.flight) / 25);
   }
 
-  // granos por trozo
+  // splats per chunk
   get chunkSize() {
     return Math.max(1, Math.round(CHUNK_MAX ** (this.death.chunk / 100)));
   }
@@ -176,8 +178,9 @@ export class FormField {
     if (this.chunkSize !== before) this._rechunk();
   }
 
-  // Otro tamaño de trozo: los granos se reagrupan. Un grano solo cambia de trozo si su
-  // nuevo momento de morir todavía no pasó (mover el deslizador no mata nada de golpe).
+  // A different chunk size: the splats are regrouped. Every splat joins its new chunk, but
+  // it takes that chunk's time of death only if it has not passed yet (moving the slider
+  // never kills anything outright).
   _rechunk() {
     const N = this.chunkSize;
     const T = this.lifetime;
@@ -190,10 +193,10 @@ export class FormField {
     }
   }
 
-  // ───────────────────────────── vistas
+  // ───────────────────────────── views
 
-  // Un grupo con la forma, para añadir a cualquier escena (cada renderer el suyo).
-  // Comparte los arrays de vértices: la forma se calcula una vez y se ve en todas.
+  // A group holding the form, to add to any scene (each renderer gets its own).
+  // It shares the vertex arrays: the form is computed once and shows in every scene.
   createView({ blob: blobMaterial, crystal: crystalMaterial, coral: coralMaterial }) {
     const group = new THREE.Group();
     const blob = new THREE.Mesh(new THREE.BufferGeometry(), blobMaterial);
@@ -243,7 +246,7 @@ export class FormField {
     if (pore) pore.value = CORAL_LEVELS[DETAIL.coral[this.detail]].pore;
     view.blob.scale.setScalar(this.extent);
     if (view.blob.geometry.userData.lowPoly !== this.lowPoly) {
-      view.blob.geometry.dispose(); // libera los buffers viejos en la GPU
+      view.blob.geometry.dispose(); // frees the old buffers on the GPU
       this._attachBlob(view.blob.geometry);
     }
     const flat = this.lowPoly;
@@ -253,9 +256,9 @@ export class FormField {
     }
   }
 
-  // ───────────────────────────── aspecto
+  // ───────────────────────────── look
 
-  // hue 0..360, sat 0..1, opacity 0..1 (cualquiera puede omitirse)
+  // hue 0..360, sat 0..1, opacity 0..1 (any of them may be omitted)
   setLook(look) {
     Object.assign(this.look, look);
     for (const v of this.views) this._applyLook(v);
@@ -264,7 +267,7 @@ export class FormField {
   _applyLook(view) {
     const { hue, sat, opacity } = this.look;
     const h = (((hue % 360) + 360) % 360) / 360;
-    // saturación 0 = blanco (o gris metálico): el aspecto original
+    // saturation 0 = white (or metallic gray for crystal): the default look
     view.blob.material.color.setHSL(h, sat, 1 - 0.5 * sat);
     view.crystal.material.color.setHSL(h, sat * 0.85, lerp(0.8, 0.5, sat));
     view.coral.material.color.setHSL(h, sat * 0.9, lerp(0.84, 0.56, sat));
@@ -274,7 +277,7 @@ export class FormField {
       m.opacity = opacity;
       m.transparent = transparent;
       m.depthWrite = !transparent;
-      // transparente y de doble cara: three pinta primero el dorso y luego el frente
+      // transparent and double-sided: three draws the back faces first, then the front
       const side = transparent ? THREE.DoubleSide : THREE.FrontSide;
       if (m.side !== side) {
         m.side = side;
@@ -283,7 +286,7 @@ export class FormField {
     }
   }
 
-  // ───────────────────────────── estilo y detalle
+  // ───────────────────────────── style and detail
 
   setStyle(style, now = performance.now()) {
     if (!STYLES.includes(style) || style === this.style) return;
@@ -306,11 +309,12 @@ export class FormField {
     this.dirty = true;
   }
 
-  // ───────────────────────────── granos
+  // ───────────────────────────── splats
 
-  // splat: { x, y, z, r, s, gesture, delay }  — coordenadas locales de la pirámide
+  // splat: { x, y, z, r, s, gesture, delay, seed, face, id }  — local pyramid coordinates.
+  // id is optional: it is already set when the splat comes from the other window.
   add(splat, now) {
-    // id compartido entre ventanas (lo pone la principal)
+    // id shared between windows (the main one sets it)
     if (splat.id == null) splat.id = ++this._nextId;
     else this._nextId = Math.max(this._nextId, splat.id);
     const seq = this._gestureSeq.get(splat.gesture) || 0;
@@ -327,7 +331,8 @@ export class FormField {
       seq,
       chunkKey: chunk,
       born: now + (splat.delay || 0),
-      // en qué fracción de su vida se desprende (igual para todo el pedazo, más un pelo)
+      // the fraction of its lifetime at which it breaks off (the same for the whole chunk,
+      // plus a hair)
       deathF: DEATH_MIN + (0.97 - DEATH_MIN) * chunk + 0.03 * seed,
       applied: 0,
     };
@@ -337,9 +342,9 @@ export class FormField {
     return sp;
   }
 
-  // El coral se alimenta de eventos en orden. Rehacerlo parte de los granos vivos en
-  // ese momento y sigue con los eventos que lleguen después: ese momento cae en el
-  // mismo punto de la secuencia en las dos ventanas, así que el coral es el mismo.
+  // The coral is fed events in order. A rebuild starts from the splats alive at that
+  // moment and continues with the events that arrive afterward: that moment falls at the
+  // same point of the sequence in both windows, so the coral is the same.
   _coralEvent(e) {
     if (this.style === 'coral') this._coralEvents.push(e);
   }
@@ -350,8 +355,8 @@ export class FormField {
     this._coralEvents.length = 0;
   }
 
-  // Envejece los granos (solo la ventana principal). lifeNow es un reloj que se
-  // detiene en pausa. Devuelve los granos que se desprenden ahora.
+  // Ages the splats (main window only). lifeNow is a clock that stops while paused.
+  // Returns the splats that break off in this call.
   age(now, lifeNow) {
     const T = this.lifetime;
     this._lifeNow = lifeNow;
@@ -364,7 +369,7 @@ export class FormField {
     return killed || [];
   }
 
-  // La otra ventana: aplica las muertes que decidió la principal.
+  // The other window: applies the deaths the main one decided.
   killIds(ids, now) {
     const set = new Set(ids);
     const list = this.splats.filter((sp) => set.has(sp.id));
@@ -375,12 +380,12 @@ export class FormField {
     const detach = this.detachMs;
     for (const sp of list) {
       sp.dyingStart = now;
-      // cada pedazo se disuelve al ritmo que había al soltarse; el cristal se quiebra
+      // each chunk dissolves at the rate in effect when it came loose; crystal breaks instead
       sp.detachMs = this.style === 'crystal' ? this.breakMs : detach;
       sp.dyingFrom = sp.applied;
       this.dying.push(sp);
       this._coralEvent({ die: sp });
-      // el coral suelta su polvo desde las ramas; los otros estilos, desde el grano
+      // coral releases its dust from the branches; the other styles, from the splat
       if (this.style !== 'coral') this._dustFrom(sp);
     }
     this.splats = this.splats.filter((sp) => sp.dyingStart === undefined);
@@ -444,7 +449,7 @@ export class FormField {
     }
   }
 
-  // Estado completo para una ventana que se conecta tarde.
+  // Full state for a window that connects late.
   snapshot(now) {
     return this.splats.map((sp) => ({
       id: sp.id,
@@ -475,14 +480,14 @@ export class FormField {
     this.dirty = true;
   }
 
-  // ───────────────────────────── bucle
+  // ───────────────────────────── loop
 
   update(now) {
-    // el polvo de este cuadro (lo leen las vistas después de update)
+    // this frame's dust (the views read it after update)
     this.dustFrame = this.dust;
     this.dust = { pts: [], groups: [] };
 
-    // pedazos que se desprenden: su densidad se disuelve (despacio al principio)
+    // chunks breaking off: their density dissolves (slowly at first)
     if (this.dying.length) {
       let w = 0;
       for (const sp of this.dying) {
@@ -501,7 +506,7 @@ export class FormField {
 
     if (this.clearing) {
       const t = Math.min(1, (now - this.clearing.start) / CLEAR_MS);
-      // Subir el umbral encoge la forma hasta desaparecer.
+      // Raising the threshold shrinks the form until it disappears.
       this.iso = ISO * (1 + easeOut(t) * 7);
       this.dirty = true;
       if (t >= 1) {
@@ -530,10 +535,10 @@ export class FormField {
       if (done) this.pending = this.pending.filter((sp) => !sp.grown);
     }
 
-    // el coral se sigue estirando aunque el campo no cambie
+    // the coral keeps stretching even when the field does not change
     if (this.style === 'coral' && this.coral.isGrowing(now, this.breakMs)) this.dirty = true;
 
-    // entrada breve al cambiar de estilo: de 0.94 a 1, nunca desde 0
+    // brief entrance when the style changes: from 0.94 to 1, never from 0
     const st = Math.min(1, (now - this.styleChangedAt) / STYLE_IN_MS);
     const scale = lerp(0.94, 1, easeOut(st));
     for (const v of this.views) v.group.scale.setScalar(scale);
@@ -552,7 +557,8 @@ export class FormField {
     this.dirty = true;
   }
 
-  // Deposita densidad en el campo fuente con un núcleo suave de soporte compacto: (1 - d²/R²)²
+  // Deposits density into the source field with a smooth, compactly supported kernel:
+  // (1 - d²/R²)²
   _stamp(sp, amount) {
     const size = this.srcRes;
     const half = this.srcHalf;
@@ -590,12 +596,12 @@ export class FormField {
     }
   }
 
-  // ───────────────────────────── inflado
+  // ───────────────────────────── organic
 
   _polygonize() {
     const mc = this.mc;
     mc.isolation = this.iso;
-    mc.normal_cache.fill(0); // el campo cambia entero: hay que invalidar normales a mano
+    mc.normal_cache.fill(0); // the whole field changes: the normals must be invalidated by hand
     mc.update();
 
     const n = mc.count;
@@ -609,9 +615,9 @@ export class FormField {
     this._boundsFrom(mc.positionArray, n, this.extent);
   }
 
-  // Low poly por agrupación de vértices: los vértices que caen en la misma celda
-  // se funden en uno (su promedio). Los triángulos que quedan con tres vértices
-  // distintos forman la malla simplificada; la silueta se conserva.
+  // Low poly by vertex clustering: the vertices that fall in the same cell are
+  // merged into one (their average). The triangles left with three distinct
+  // vertices make up the simplified mesh; the silhouette is preserved.
   _simplify(cell) {
     const n = this.mc.count;
     const P = this.mc.positionArray;
@@ -662,7 +668,7 @@ export class FormField {
       const a = vc[t];
       let b = vc[t + 1], c = vc[t + 2];
       if (a === b || b === c || a === c) continue;
-      // sin duplicados: clave del trío ordenado
+      // no duplicates: key of the sorted triple
       let x = a, y = b, z = c, tmp;
       if (x > y) { tmp = x; x = y; y = tmp; }
       if (y > z) { tmp = y; y = z; z = tmp; }
@@ -679,7 +685,7 @@ export class FormField {
       let fz = e1x * e2y - e1y * e2x;
       const len = Math.hypot(fx, fy, fz);
       if (len < 1e-12) continue;
-      // orientación: hacia fuera, según las normales originales del grupo
+      // orientation: outward, following the cluster's original normals
       const sx = nor[pa] + nor[pb] + nor[pc];
       const sy = nor[pa + 1] + nor[pb + 1] + nor[pc + 1];
       const sz = nor[pa + 2] + nor[pb + 2] + nor[pc + 2];
@@ -698,7 +704,7 @@ export class FormField {
     this.lp.count = w / 3;
   }
 
-  // ───────────────────────────── cristal
+  // ───────────────────────────── crystal
 
   _buildCrystal() {
     const c = this.crystal;
@@ -724,7 +730,7 @@ export class FormField {
   // ───────────────────────────── coral
 
   _buildCoral(now) {
-    // al borrar, las ramas adelgazan hasta desaparecer
+    // while clearing, the branches thin out until they disappear
     const shrink = this.clearing ? Math.max(0, (ISO / this.iso - 0.125) / 0.875) : 1;
     const c = this.coral;
     if (!this.clearing) {
@@ -773,7 +779,7 @@ export class FormField {
     this._setBounds(cb.minX, cb.minY, cb.minZ, cb.maxX, cb.maxY, cb.maxZ);
   }
 
-  // ───────────────────────────── común
+  // ───────────────────────────── shared
 
   _boundsFrom(p, n, scale) {
     const b = this.bounds;
@@ -784,7 +790,7 @@ export class FormField {
     }
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    const step = n > 30000 ? 9 : 3; // muestreo: basta para encuadrar
+    const step = n > 30000 ? 9 : 3; // sampling: enough for the framing
     for (let i = 0; i < n * 3; i += step) {
       const x = p[i], y = p[i + 1], z = p[i + 2];
       if (x < minX) minX = x; if (x > maxX) maxX = x;
@@ -813,15 +819,17 @@ export class FormField {
   }
 }
 
-// ───────────────────────────── materiales
+// ───────────────────────────── materials
 
-// Inflado: blanco mate, con una respiración muy leve.
-// La deformación depende solo de la posición (no de la normal) para que en
-// low poly las caras planas no se separen. uPulse queda reservado para el audio.
+// Organic: matte, with a very slight breathing.
+// The deformation depends only on the position (not on the normal) so that flat
+// low-poly faces do not come apart. uPulse widens the breathing with the sound level
+// and uBreath scales all of it (0 = still surface); see FormView.setBreath.
 export function createFormMaterial() {
   const uniforms = {
     uTime: { value: 0 },
     uPulse: { value: 0 },
+    uBreath: { value: 1 },
   };
   const material = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -831,10 +839,11 @@ export function createFormMaterial() {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uPulse = uniforms.uPulse;
+    shader.uniforms.uBreath = uniforms.uBreath;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nuniform float uTime;\nuniform float uPulse;'
+        '#include <common>\nuniform float uTime;\nuniform float uPulse;\nuniform float uBreath;'
       )
       .replace(
         '#include <begin_vertex>',
@@ -844,21 +853,21 @@ export function createFormMaterial() {
           sin(position.z * 6.5 - uTime * 1.1) * sin(position.x * 7.5 + uTime * 0.8),
           sin(position.x * 7.0 + uTime * 0.9) * sin(position.y * 6.0 - uTime * 1.2)
         );
-        transformed += drift * (0.01 + uPulse * 0.05);`
+        transformed += drift * (0.01 + uPulse * 0.05) * uBreath;`
       );
   };
   material.userData.uniforms = uniforms;
   return material;
 }
 
-// Los tres materiales de una vista. envMap son los reflejos de los dos reflectores
-// (LightRig.envMap): cada renderer tiene el suyo.
+// The three materials of a view. envMap holds the reflections of the two spotlights
+// (LightRig.envMap): each renderer has its own.
 export function createViewMaterials(envMap) {
   const blob = createFormMaterial();
   blob.envMap = envMap;
   blob.envMapIntensity = 0.6;
 
-  // cristal (bismuto): metal pulido; solo brilla donde refleja un reflector
+  // crystal (bismuth): polished metal; it only shines where it reflects a spotlight
   const crystal = new THREE.MeshStandardMaterial({
     color: 0xc4c4c4,
     metalness: 0.85,
@@ -870,12 +879,12 @@ export function createViewMaterials(envMap) {
   return { blob, crystal, coral: createCoralMaterial(envMap) };
 }
 
-// Coral: mate y poroso. La textura se calcula en el sombreador, sobre la posición
-// en la pirámide (así no resbala al girar): una celda de Voronoi por coralito, con
-// un hoyo en el centro, un borde levantado y tabiques entre vecinos. La pendiente
-// del relieve se calcula exacta, no con derivadas de pantalla (que la pixelan). Los hoyos se
-// oscurecen y las puntas (aTip) son más claras, como el crecimiento nuevo.
-// Cuando los poros quedan más chicos que un píxel se desvanecen (sin parpadeo).
+// Coral: matte and porous. The texture is computed in the shader from the position in
+// the pyramid (so it does not slide as the form turns): one Voronoi cell per corallite,
+// with a pit in the center, a raised rim and walls between neighbors. The gradient of the
+// relief is computed exactly, not from screen-space derivatives (which pixelate it). The
+// pits are darkened and the tips (aTip) are lighter, like new growth.
+// When the pores become smaller than a pixel they fade out (no flicker).
 function createCoralMaterial(envMap) {
   const uniforms = {
     uPoreScale: { value: 40 },
@@ -905,8 +914,8 @@ vec3 coralHash(vec3 p) {
   p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
   return fract(sin(p) * 43758.5453123);
 }
-// Voronoi: distancia al centro más cercano (f1) y al segundo (f2), con los vectores
-// hacia ellos, para calcular el relieve y su pendiente exacta (sin derivadas de pantalla)
+// Voronoi: distance to the nearest center (f1) and to the second nearest (f2), with the
+// vectors toward them, to compute the relief and its exact gradient (no screen-space derivatives)
 void coralWorley(vec3 p, out float f1, out float f2, out vec3 r1, out vec3 r2) {
   vec3 i = floor(p);
   vec3 f = fract(p);
@@ -933,9 +942,9 @@ float coralDss(float e0, float e1, float x) {
   float f1, f2;
   vec3 r1, r2;
   coralWorley(cp, f1, f2, r1, r2);
-  vec3 g1 = -r1 / max(f1, 1e-4);       // pendiente de f1
+  vec3 g1 = -r1 / max(f1, 1e-4);       // gradient of f1
   vec3 g2 = -r2 / max(f2, 1e-4);
-  // copa: hoyo en el centro, borde levantado alrededor, tabiques entre coralitos
+  // cup: a pit in the center, a raised rim around it, walls between corallites
   float pit = 1.0 - smoothstep(0.06, 0.3, f1);
   float rimIn = smoothstep(0.2, 0.33, f1);
   float rimOut = 1.0 - smoothstep(0.33, 0.5, f1);
@@ -943,7 +952,7 @@ float coralDss(float e0, float e1, float x) {
   float dPit = -coralDss(0.06, 0.3, f1);
   float dWall = -coralDss(0.0, 0.14, f2 - f1);
   vec3 grad = (0.55 * dRim - dPit) * g1 + 0.3 * dWall * (g2 - g1);
-  // si los poros quedan más chicos que un píxel, se desvanecen
+  // if the pores become smaller than a pixel, they fade out
   float fade = 1.0 - smoothstep(0.3, 0.75, length(fwidth(cp)));
   vec3 gv = normalMatrix * (grad * uPoreDepth * fade);
   normal = normalize(normal - (gv - normal * dot(gv, normal)));

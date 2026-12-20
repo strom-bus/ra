@@ -1,15 +1,15 @@
-// Movimiento — curvas y utilidades compartidas.
+// Motion — shared curves and utilities.
 //
-// Criterios (Emil Kowalski):
-// - ease-out fuerte para todo lo que entra o responde al usuario
-// - ease-in-out solo para cosas que ya están en pantalla y se desplazan
-// - nada de ease-in en interfaz: se siente lento justo cuando el usuario mira
-// - las acciones frecuentes (deshacer, teclado) no se animan
-// - todo debe poder interrumpirse: se amortigua hacia un objetivo, no se encadenan timelines
+// Guidelines (Emil Kowalski):
+// - a strong ease-out for everything that enters or responds to the user
+// - ease-in-out only for things that are already on screen and move
+// - no ease-in in the interface: it feels slow just when the user is watching
+// - frequent actions (undo, keyboard) are not animated
+// - everything must be interruptible: values are damped toward a target, timelines are not chained
 
 export const EASE_OUT_CSS = 'cubic-bezier(0.23, 1, 0.32, 1)';
 
-// Bezier cúbica igual a la de CSS, para que JS y CSS compartan exactamente la misma curva.
+// A cubic Bézier identical to the CSS one, so that JS and CSS share exactly the same curve.
 export function cubicBezier(x1, y1, x2, y2) {
   const cx = 3 * x1;
   const bx = 3 * (x2 - x1) - cx;
@@ -32,7 +32,7 @@ export function cubicBezier(x1, y1, x2, y2) {
       if (Math.abs(d) < 1e-6) break;
       t -= err / d;
     }
-    // Respaldo por bisección si Newton no converge.
+    // Falls back to bisection if Newton does not converge.
     let lo = 0;
     let hi = 1;
     t = x;
@@ -51,8 +51,8 @@ export const easeInOut = cubicBezier(0.77, 0, 0.175, 1);
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
 
-// Amortiguación exponencial independiente del framerate.
-// lambda alto = llega antes. Es interrumpible por naturaleza: solo cambia el objetivo.
+// Exponential damping, independent of the frame rate.
+// A higher lambda arrives sooner. It is interruptible by nature: only the target changes.
 export const damp = (current, target, lambda, dt) =>
   target + (current - target) * Math.exp(-lambda * dt);
 
