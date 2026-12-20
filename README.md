@@ -104,3 +104,11 @@ El resultado queda en `dist/`. Cada `push` a `main` lo compila y lo publica solo
 ## Con qué está hecho
 
 [Vite](https://vite.dev), [three.js](https://threejs.org) y Web Audio. El sonido se sintetiza en el navegador, casi todo a partir de ruido blanco; no hay muestras de audio.
+
+## Licencia
+
+Publicado bajo la [GNU Affero General Public License v3.0](LICENSE).
+
+Copyright © 2026 Gabriel Castillo, Sebastian Quispe y Wilhelm Schütze.
+
+Como en todo proyecto AGPL, si pones en línea una versión modificada tienes que ofrecer el código de esa versión a quienes la usen.
