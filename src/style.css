@@ -11,7 +11,6 @@
   --line-strong: rgba(255, 255, 255, 0.3);
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 
   --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
   --side: 360px;
@@ -460,6 +459,24 @@ body.has-drawn .hint {
   color: var(--bg);
 }
 
+/* "implosión" y "explosión" son largas: algo menos de espacio entre letras */
+#death-mode button {
+  letter-spacing: 0.07em;
+}
+
+/* la onda del anillo, dibujada: toma el color del texto del botón */
+.segmented .wave {
+  display: block;
+  width: 40px;
+  height: 14px;
+  margin: 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .segmented button:focus-visible {
   outline: 1px solid var(--fg);
   outline-offset: 2px;
@@ -474,17 +491,14 @@ body.has-drawn .hint {
   transition: transform 260ms var(--ease-out);
 }
 
-.segmented[data-value='cristal'] .segmented-thumb {
+.segmented[data-value='crystal'] .segmented-thumb,
+.segmented[data-value='drift'] .segmented-thumb {
   transform: translateX(100%);
 }
 
 .segmented[data-value='coral'] .segmented-thumb,
 .segmented[data-value='explosion'] .segmented-thumb {
   transform: translateX(200%);
-}
-
-.segmented[data-value='deriva'] .segmented-thumb {
-  transform: translateX(100%);
 }
 
 /* sonido: el selector de efectos (cinco, a todo el ancho) y la onda del anillo */
@@ -501,7 +515,7 @@ body.has-drawn .hint {
   transform: translateX(100%);
 }
 
-.fx-pick[data-value='anillo'] .segmented-thumb,
+.fx-pick[data-value='ring'] .segmented-thumb,
 .segmented[data-value='sawtooth'] .segmented-thumb {
   transform: translateX(200%);
 }
@@ -738,7 +752,6 @@ body.viewer .viewer-view {
   transition: opacity 400ms var(--ease-out);
 }
 
-body.viewer:fullscreen .viewer-hint,
 body.viewer.is-fullscreen .viewer-hint {
   opacity: 0;
 }
@@ -784,9 +797,4 @@ body.viewer.is-fullscreen .viewer-hint {
   .btn.hold.is-holding {
     transform: none;
   }
-}
-
-/* "implosión" y "explosión" son largas: algo menos de espacio entre letras */
-#death-mode button {
-  letter-spacing: 0.07em;
 }

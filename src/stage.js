@@ -86,7 +86,7 @@ export class Stage {
       activity: 0,
       up: 0,
       facing: 0,
-      role: 'lado',
+      role: 'side',
       drawing: false,
     }));
 
@@ -218,12 +218,11 @@ export class Stage {
       if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
       if (this.mode === 'draw') {
         this._endStroke();
-        if (this.gesture.faces.size) this.hooks.onGestureEnd?.(this.gesture.id, [...this.gesture.faces]);
+        if (this.gesture.faces.size) this.hooks.onGestureEnd?.(this.gesture.id);
         this.gesture = null;
       } else if (this.mode === 'rotate') {
         this.endDrag();
       } else if (this.mode === 'light') {
-        this.hooks.onLightDragEnd?.(this.lightDrag.i);
         this.guides.setActive(-1);
         this.lightDrag = null;
       }
@@ -497,7 +496,7 @@ export class Stage {
     this._dustColor.setHSL((((hue % 360) + 360) % 360) / 360, sat, lerp(0.92, 0.62, sat));
     const halfView = this.camera.position.length() * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     this.pyramid.group.updateMatrixWorld(true);
-    this.dust.emit(field, this.pyramid.group.matrixWorld, { now, dist: halfView * 2.3, color: this._dustColor });
+    this.dust.emit(field, this.pyramid.group.matrixWorld, { now, halfView, color: this._dustColor });
   }
 
   // un punto de la pirámide en la pantalla: x, y de -1 a 1 (para panoramizar el sonido)
@@ -586,7 +585,7 @@ export class Stage {
       toCam.subVectors(this.camera.position, cWorld).normalize();
       st.up = nWorld.dot(UP);
       st.facing = nWorld.dot(toCam);
-      st.role = st.up < -0.55 ? 'abajo' : st.up > 0.55 ? 'arriba' : 'lado';
+      st.role = st.up < -0.55 ? 'bottom' : st.up > 0.55 ? 'top' : 'side';
       st.ink = this.pyramid.ink(face);
       st.drawing = drawing && this.stroke?.face === face;
       st.activity = damp(st.activity, 0, 2.5, dt);

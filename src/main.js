@@ -58,7 +58,7 @@ function openPopout() {
     popup.focus();
     return;
   }
-  popup = window.open('./viewer.html', 'ra-forma', 'popup,width=760,height=760');
+  popup = window.open('./viewer.html', 'ra-form', 'popup,width=760,height=760');
   ui.setPopoutOpen(Boolean(popup));
 }
 setInterval(() => {
@@ -103,7 +103,6 @@ function undo() {
   field.removeGesture(id);
   flushOutbox();
   sync.post({ type: 'undo', gesture: id });
-  sound.undo();
 }
 
 function clearAll() {
@@ -215,9 +214,9 @@ const stage = new Stage({
   field,
   hooks: {
     onGestureStart: () => sound.enabled && sound.start(),
-    onStrokeStart: (face, gesture) => sound.strokeStart(face, gesture),
+    onStrokeStart: (face) => sound.strokeStart(face),
     onStrokePoint: (face, point) => sound.strokePoint(face, point),
-    onStrokeEnd: (face) => sound.strokeEnd(face),
+    onStrokeEnd: () => sound.strokeEnd(),
     onSplat: ({ id, x, y, z, r, s, gesture, delay, seed, face }) =>
       outbox.push({ add: { id, x, y, z, r, s, gesture, delay, seed, face } }),
     onGestureEnd: (id) => {
@@ -240,6 +239,7 @@ field.setDeath(ui.initial.death);
 sound.setDeath(ui.initial.death);
 ui.setDetailValue(field.detailValue);
 stage.setBrush(ui.initial.brush);
+setAxes(ui.initial.axes);
 syncSound();
 sound.setLife(ui.initial.life);
 sound.setBrush(ui.initial.brush);
@@ -248,7 +248,6 @@ sound.setFx(ui.initial.fx);
 
 // el navegador solo deja arrancar el audio tras un gesto: el primero, en cualquier parte
 window.addEventListener('pointerdown', () => sound.enabled && sound.start(), { once: true, capture: true });
-setAxes(ui.initial.axes);
 
 // ── vista de la forma (panel lateral): misma orientación que la pirámide
 const formView = new FormView({
@@ -282,16 +281,20 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Los pedazos que se desprenden en este cuadro, agrupados por trozo, para el sonido:
-// cuántos granos, de qué cara y dónde están en la pantalla.
+// ── muerte, para el sonido
 // coral: la cara de cada trozo que muere (sus ramas se sueltan después, con la misma clave)
 const faceOfKey = new Map();
 
+// Los granos que se desprenden en este cuadro, agrupados por trozo: cuántos son, de qué
+// cara y dónde están en la pantalla.
 function deathPieces(killed) {
   const byKey = new Map();
   for (const sp of killed) {
     let pc = byKey.get(sp.chunkKey);
-    if (!pc) byKey.set(sp.chunkKey, (pc = { n: 0, face: sp.face ?? 0, x: 0, y: 0, z: 0, r: 0, key: sp.chunkKey }));
+    if (!pc) {
+      pc = { n: 0, face: sp.face ?? 0, x: 0, y: 0, z: 0, r: 0, key: sp.chunkKey };
+      byKey.set(sp.chunkKey, pc);
+    }
     pc.n++;
     pc.x += sp.x;
     pc.y += sp.y;
@@ -320,15 +323,16 @@ const strokeVel = { x: 0, y: 0 }; // px/s del trazo en la pantalla, suavizada
 const lastKick = { x: 0, y: 0 };
 let last = performance.now();
 function frame(now) {
-  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); // el primer cuadro puede llegar con hora anterior
+  // el primer cuadro puede llegar con una hora anterior
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
   const t = now / 1000;
 
   moveLights(dt);
   stage.update(dt, t, now);
 
-  // tiempo de vida: los pedazos viejos se desprenden
-  // en tiempo real (aunque el navegador vaya lento); un salto largo (pestaña oculta) cuenta poco
+  // tiempo de vida: los trozos viejos se desprenden. Corre en tiempo real aunque el
+  // navegador vaya lento; un salto largo (pestaña oculta) cuenta poco
   if (!paused) lifeClock += Math.min(250, now - lastLife);
   lastLife = now;
   const killed = field.age(now, lifeClock);
@@ -336,8 +340,12 @@ function frame(now) {
     stage.fadeInk(killed, now, field.detachMs * 1.5);
     outbox.push({ die: killed.map((sp) => sp.id) });
     // el coral no: sus granos muertos no se ven caer; suenan sus ramas al soltarse (abajo)
-    if (field.style === 'coral') for (const sp of killed) faceOfKey.set(sp.chunkKey, sp.face ?? 0);
-    else sound.dust(deathPieces(killed), { detachMs: field.detachMs, dustMs: field.dustMs, breakMs: field.breakMs, style: field.style });
+    if (field.style === 'coral') {
+      for (const sp of killed) faceOfKey.set(sp.chunkKey, sp.face ?? 0);
+    } else {
+      const { dustMs, breakMs, style } = field;
+      sound.dust(deathPieces(killed), { dustMs, breakMs, style });
+    }
   }
 
   field.update(now);
@@ -366,9 +374,11 @@ function frame(now) {
     branches: field.style === 'coral' ? field.coral.living : 0,
     particles: stage.dust.cloud(now),
   });
+
   // sacudón: la dirección del trazo en la pantalla (en píxeles) por su violencia
   const nd = stage.pointer.ndc;
-  const W = stage.canvas.clientWidth || 1, H = stage.canvas.clientHeight || 1;
+  const W = stage.canvas.clientWidth || 1;
+  const H = stage.canvas.clientHeight || 1;
   if (stage.mode === 'draw' && dt > 0) {
     const k = 1 - Math.exp(-dt / 0.04);
     strokeVel.x += (((nd.x - lastNdc.x) * W) / dt - strokeVel.x) * k;
@@ -396,6 +406,7 @@ function frame(now) {
     formView.setZoom(zoom);
     sync.post({ type: 'zoom', k: zoom });
   }
+
   ui.update(stage.faceStates, {
     points: field.count,
     triangles: field.triangles,
@@ -408,10 +419,7 @@ function frame(now) {
   // giro compartido con la otra ventana
   sync.post({ type: 'rot', ...stage.rotationState() });
 
-  if (outbox.length) {
-    sync.post({ type: 'events', list: outbox });
-    outbox = [];
-  }
+  flushOutbox();
 
   requestAnimationFrame(frame);
 }

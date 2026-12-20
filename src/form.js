@@ -34,28 +34,27 @@ const DEATH_MIN = 0.3;     // el primer pedazo se desprende al 30 % de la vida
 const CHUNK_MAX = 40;      // granos seguidos de un trazo que se desprenden juntos: un pedazo (1..40)
 
 // Cómo muere el dibujo (valores de los deslizadores, 0..100):
-//   mode    'implosion' | 'deriva' | 'explosion'
+//   mode    'implosion' | 'drift' | 'explosion'
 //   chunk   tamaño de los trozos que se desprenden
 //   size    tamaño de las partículas del polvo
 //   detach  velocidad con la que se desprenden (lento … rápido)
 //   flight  velocidad con la que viaja el polvo (lento … rápido)
 //   swirl   remolino del polvo
-export const DEATH_DEFAULTS = { mode: 'deriva', chunk: 44, size: 50, detach: 50, flight: 50, swirl: 25 };
-export const DEATH_MODES = ['implosion', 'deriva', 'explosion'];
+export const DEATH_DEFAULTS = { mode: 'drift', chunk: 44, size: 50, detach: 50, flight: 50, swirl: 25 };
 
 const chunkHash = (gesture, index) => fract(Math.sin(gesture * 12.9898 + index * 78.233) * 43758.5453);
 
-export const STYLES = ['inflado', 'cristal', 'coral'];
+export const STYLES = ['organic', 'crystal', 'coral'];
 // Niveles del deslizador "detalle" (0 = más grueso, último = más fino), por estilo.
 //   inflado: tamaño de celda de agrupación (en unidades del campo, -1..1); 0 = suave
 //   cristal: celdas de la rejilla de vóxeles
 //   coral:   índice en CORAL_LEVELS
 export const DETAIL = {
-  inflado: [0.36, 0.27, 0.2, 0.15, 0.11, 0.08, 0.055, 0],
-  cristal: [6, 8, 10, 13, 16, 21, 28, 36],
+  organic: [0.36, 0.27, 0.2, 0.15, 0.11, 0.08, 0.055, 0],
+  crystal: [6, 8, 10, 13, 16, 21, 28, 36],
   coral: [0, 1, 2, 3, 4, 5, 6, 7],
 };
-export const DETAIL_MAX = DETAIL.inflado.length - 1;
+export const DETAIL_MAX = DETAIL.organic.length - 1;
 
 export class FormField {
   constructor({ resolution = 64, extent = 0.85, maxPolyCount = 120000 } = {}) {
@@ -87,7 +86,6 @@ export class FormField {
     // extractores de los estilos cristal y coral
     this.crystal = new CrystalBuilder();
     this.coral = new CoralBuilder();
-    this._dying = null; // granos que se están disolviendo al borrar (para el coral)
     this._coralEvents = []; // granos nuevos y muertos, en orden, para el coral
     this._coralReset = true;
     this._coralBase = [];   // granos vivos cuando se pidió rehacer el coral
@@ -107,7 +105,7 @@ export class FormField {
     // aspecto: tono 0..360, saturación 0..1, opacidad 0..1
     this.look = { hue: 200, sat: 0, opacity: 1 };
 
-    this.style = 'inflado';
+    this.style = 'organic';
     this.detail = DETAIL_MAX;
     this.styleChangedAt = -Infinity;
 
@@ -115,14 +113,13 @@ export class FormField {
     this.pending = [];  // granos que todavía están creciendo
     this.clearing = null;
     this.dirty = false;
-    this.version = 0;
 
     this.views = [];
     this.bounds = { center: new THREE.Vector3(), radius: 0, empty: true };
   }
 
   get lowPoly() {
-    return this.style === 'inflado' && DETAIL.inflado[this.detail] > 0;
+    return this.style === 'organic' && DETAIL.organic[this.detail] > 0;
   }
 
   // valor para mostrar: nivel 1..8
@@ -132,7 +129,7 @@ export class FormField {
 
   // triángulos de la forma visible
   get triangles() {
-    if (this.style === 'cristal') return this.crystal.count / 3;
+    if (this.style === 'crystal') return this.crystal.count / 3;
     if (this.style === 'coral') return this.coral.count / 3;
     return (this.lowPoly ? this.lp.count : this.mc.count) / 3;
   }
@@ -239,8 +236,8 @@ export class FormField {
   }
 
   _applyView(view) {
-    view.blob.visible = this.style === 'inflado';
-    view.crystal.visible = this.style === 'cristal';
+    view.blob.visible = this.style === 'organic';
+    view.crystal.visible = this.style === 'crystal';
     view.coral.visible = this.style === 'coral';
     const pore = view.coral.material.userData.uniforms?.uPoreScale;
     if (pore) pore.value = CORAL_LEVELS[DETAIL.coral[this.detail]].pore;
@@ -379,7 +376,7 @@ export class FormField {
     for (const sp of list) {
       sp.dyingStart = now;
       // cada pedazo se disuelve al ritmo que había al soltarse; el cristal se quiebra
-      sp.detachMs = this.style === 'cristal' ? this.breakMs : detach;
+      sp.detachMs = this.style === 'crystal' ? this.breakMs : detach;
       sp.dyingFrom = sp.applied;
       this.dying.push(sp);
       this._coralEvent({ die: sp });
@@ -436,7 +433,6 @@ export class FormField {
   }
 
   clear(now, animate = true) {
-    this._dying = this.splats;
     this.splats = [];
     this.pending = [];
     this.dying = [];
@@ -544,16 +540,14 @@ export class FormField {
 
     if (!this.dirty) return false;
     this.dirty = false;
-    if (this.style === 'cristal') this._buildCrystal();
+    if (this.style === 'crystal') this._buildCrystal();
     else if (this.style === 'coral') this._buildCoral(now);
     else this._polygonize();
-    this.version++;
     return true;
   }
 
   _wipe() {
     this.source.fill(0);
-    this._dying = null;
     this.iso = ISO;
     this.dirty = true;
   }
@@ -606,7 +600,7 @@ export class FormField {
 
     const n = mc.count;
     if (this.lowPoly) {
-      this._simplify(DETAIL.inflado[this.detail]);
+      this._simplify(DETAIL.organic[this.detail]);
       for (const v of this.views) this._markDirty(v.blob.geometry, this.lp.count);
     } else {
       for (const v of this.views) this._markDirty(v.blob.geometry, n);
@@ -665,7 +659,8 @@ export class FormField {
     let w = 0;
     const K = clusters + 1;
     for (let t = 0; t < n; t += 3) {
-      let a = vc[t], b = vc[t + 1], c = vc[t + 2];
+      const a = vc[t];
+      let b = vc[t + 1], c = vc[t + 2];
       if (a === b || b === c || a === c) continue;
       // sin duplicados: clave del trío ordenado
       let x = a, y = b, z = c, tmp;
@@ -707,7 +702,7 @@ export class FormField {
 
   _buildCrystal() {
     const c = this.crystal;
-    c.build(this.source, this.srcRes, this.extent, DETAIL.cristal[this.detail], this.iso);
+    c.build(this.source, this.srcRes, this.extent, DETAIL.crystal[this.detail], this.iso);
     if (c.arraysChanged) {
       c.arraysChanged = false;
       for (const v of this.views) {
@@ -746,7 +741,8 @@ export class FormField {
       if (c.dust.length) {
         const { pts, groups } = this.dustFrame;
         const offset = pts.length / 3;
-        for (let k = 0; k < c.dustGroups.length; k += 3) groups.push(c.dustGroups[k] + offset, c.dustGroups[k + 1], c.dustGroups[k + 2]);
+        const dg = c.dustGroups;
+        for (let k = 0; k < dg.length; k += 3) groups.push(dg[k] + offset, dg[k + 1], dg[k + 2]);
         for (const v of c.dust) pts.push(v);
         c.dust.length = 0;
         c.dustGroups.length = 0;

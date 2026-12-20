@@ -2,16 +2,13 @@
 // Se envían eventos pequeños (granos, deshacer, borrar), no la geometría:
 // cada ventana calcula su propia forma con el mismo campo.
 
-const CHANNEL = 'ra-forma';
+const CHANNEL = 'ra-form';
 
 export function createSync(onMessage) {
   if (typeof BroadcastChannel === 'undefined') {
-    return { post() {}, close() {} };
+    return { post() {} };
   }
   const ch = new BroadcastChannel(CHANNEL);
   ch.onmessage = (e) => onMessage(e.data);
-  return {
-    post: (msg) => ch.postMessage(msg),
-    close: () => ch.close(),
-  };
+  return { post: (msg) => ch.postMessage(msg) };
 }

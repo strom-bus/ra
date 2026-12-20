@@ -1,9 +1,13 @@
 import { FACE_NAMES } from './pyramid.js';
 import { EASE_OUT_CSS, reducedMotion } from './motion.js';
 
-// Panel lateral: estado de cada cara, controles y "mantener para borrar".
+// Panel lateral: el estado de cada cara, las pestañas de controles (forma, giro, luces,
+// vida, sonido) y los botones, con "mantener para borrar".
 
-const HOLD_MS = 1100;
+const HOLD_MS = 1100; // la misma duración que la transición de .hold-fill en style.css
+
+// el papel de una cara según hacia dónde mira, como se muestra en la lista
+const ROLE_LABEL = { top: 'arriba', side: 'lado', bottom: 'abajo' };
 
 // Tiempo de vida: deslizador logarítmico de 1 s a 5 min.
 const LIFE_MIN = 1000;
@@ -17,7 +21,10 @@ export function formatLife(ms) {
   return `${m < 10 ? Math.round(m * 10) / 10 : Math.round(m)} min`;
 }
 
-export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush, onLife, onDeath, onSound, onVolume, onFx, onPause, onUndo, onClear, onPopout }) {
+export function createUI({
+  onStyle, onDetail, onLook, onAxes, onLights, onBrush, onLife, onDeath,
+  onSound, onVolume, onFx, onPause, onUndo, onClear, onPopout,
+}) {
   const $ = (id) => document.getElementById(id);
 
   // ── pestañas (forma / giro / luz a / luz b / vida / sonido)
@@ -68,8 +75,10 @@ export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush,
     li.dataset.index = String(i);
     li.innerHTML = `
       <span class="face-name"><span>${name}</span></span>
-      <span class="face-role">lado</span>
-      <span class="meter" aria-hidden="true"><span class="meter-act"></span><span class="meter-fill"></span></span>
+      <span class="face-role">${ROLE_LABEL.side}</span>
+      <span class="meter" aria-hidden="true">
+        <span class="meter-act"></span><span class="meter-fill"></span>
+      </span>
       <span class="face-ink">0%</span>
       <span class="face-sound" title="nota de la cara">—</span>`;
     list.appendChild(li);
@@ -80,11 +89,14 @@ export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush,
       act: li.querySelector('.meter-act'),
       ink: li.querySelector('.face-ink'),
       note: li.querySelector('.face-sound'),
-      last: { role: 'lado', ink: -1, inkText: '', act: -1, back: null, drawing: null, note: '', sounding: null },
+      // lo último pintado en la fila, para no tocar el DOM si no cambió
+      last: {
+        role: 'side', ink: -1, inkText: '', act: -1, back: null, drawing: null, note: '', sounding: null,
+      },
     };
   });
 
-  // ── grupo de opciones con un indicador que se desliza (estilo, final)
+  // ── grupo de opciones con un indicador que se desliza (estilo, final, efecto, onda)
   // attr: el data-* de cada botón que lleva su valor
   const bindSegmented = (id, attr, onSelect) => {
     const group = $(id);
@@ -110,7 +122,7 @@ export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush,
     return group;
   };
 
-  // ── estilo de la forma (inflado / cristal / coral)
+  // ── estilo de la forma (orgánico / cristal / coral)
   const styleGroup = bindSegmented('style', 'style', (style) => onStyle(style));
 
   // ── deslizadores
@@ -206,6 +218,7 @@ export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush,
     paintLightSwatch(i);
   }
 
+  // ── tiempo de vida
   const life = bindRange('life', (v) => formatLife(lifeFromSlider(v)), (v) => onLife(lifeFromSlider(v)));
   life.paint();
 
@@ -236,49 +249,62 @@ export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush,
   });
   const volume = bindRange('volume', null, (v) => onVolume(v / 100));
 
-  // ── efectos (pestaña sonido): parten neutros (mezclas en 0, eq plano); eq · metal ·
-  // anillo · delay · reverb, uno a la vista
-  const fxPanels = ['eq', 'metal', 'anillo', 'delay', 'reverb'];
+  // ── efectos (pestaña sonido): eq · metal · anillo · delay · reverb, uno a la vista.
+  // Parten neutros (mezclas en 0, eq plano)
+  const fxPanels = ['eq', 'metal', 'ring', 'delay', 'reverb'];
   bindSegmented('fx-pick', 'fx', (name) => {
     for (const n of fxPanels) $(`fx-${n}`).classList.toggle('is-active', n === name);
   });
+  const num = (id) => Number($(id).value);
   const signed = (v) => (v > 0 ? `+${v}` : String(v));
   const delayTime = (v) => 0.03 * 40 ** (v / 100); // 30 ms … 1.2 s
   const verbSize = (v) => 0.4 * 25 ** (v / 100);   // 0.4 … 10 s
-  const fxRanges = [
-    ...[0, 1, 2, 3, 4].map((i) => bindRange(`fx-eq${i}`, (v) => `${signed(v)} dB`, () => emitFx())),
-    bindRange('fx-metal-mix', null, () => emitFx()),
-    bindRange('fx-metal-res', null, () => emitFx()),
-    bindRange('fx-metal-tone', null, () => emitFx()),
-    bindRange('fx-metal-oct', signed, () => emitFx()),
-    bindRange('fx-ring-mix', null, () => emitFx()),
-    bindRange('fx-ring-oct', signed, () => emitFx()),
-    bindRange('fx-delay-mix', null, () => emitFx()),
-    bindRange('fx-delay-time', (v) => `${Math.round(delayTime(v) * 1000)} ms`, () => emitFx()),
-    bindRange('fx-delay-fb', null, () => emitFx()),
-    bindRange('fx-delay-tone', null, () => emitFx()),
-    bindRange('fx-verb-mix', null, () => emitFx()),
-    bindRange('fx-verb-size', (v) => `${verbSize(v).toFixed(1)} s`, () => emitFx()),
-    bindRange('fx-verb-tone', null, () => emitFx()),
-  ];
-  const ringWave = bindSegmented('fx-ring-wave', 'wave', () => emitFx());
-  const num = (id) => Number($(id).value);
-  const readFx = () => ({
-    eq: [0, 1, 2, 3, 4].map((i) => num(`fx-eq${i}`)),
-    metal: { mix: num('fx-metal-mix') / 100, res: num('fx-metal-res') / 100, tone: num('fx-metal-tone') / 100, oct: num('fx-metal-oct') },
-    ring: { mix: num('fx-ring-mix') / 100, oct: num('fx-ring-oct'), wave: ringWave.dataset.value },
-    delay: {
-      mix: num('fx-delay-mix') / 100,
-      time: delayTime(num('fx-delay-time')),
-      fb: num('fx-delay-fb') / 100,
-      toneHz: 600 * (16000 / 600) ** (num('fx-delay-tone') / 100),
-    },
-    reverb: { mix: num('fx-verb-mix') / 100, size: verbSize(num('fx-verb-size')), tone: num('fx-verb-tone') / 100 },
-  });
+  // mientras se enlazan los controles, y durante "restablecer", no se avisa
   let fxReady = false;
   const emitFx = () => {
     if (fxReady) onFx?.(readFx());
   };
+  const fxRanges = [
+    ...[0, 1, 2, 3, 4].map((i) => bindRange(`fx-eq${i}`, (v) => `${signed(v)} dB`, emitFx)),
+    bindRange('fx-metal-mix', null, emitFx),
+    bindRange('fx-metal-res', null, emitFx),
+    bindRange('fx-metal-tone', null, emitFx),
+    bindRange('fx-metal-oct', signed, emitFx),
+    bindRange('fx-ring-mix', null, emitFx),
+    bindRange('fx-ring-oct', signed, emitFx),
+    bindRange('fx-delay-mix', null, emitFx),
+    bindRange('fx-delay-time', (v) => `${Math.round(delayTime(v) * 1000)} ms`, emitFx),
+    bindRange('fx-delay-fb', null, emitFx),
+    bindRange('fx-delay-tone', null, emitFx),
+    bindRange('fx-verb-mix', null, emitFx),
+    bindRange('fx-verb-size', (v) => `${verbSize(v).toFixed(1)} s`, emitFx),
+    bindRange('fx-verb-tone', null, emitFx),
+  ];
+  const ringWave = bindSegmented('fx-ring-wave', 'wave', emitFx);
+  // mezclas, resonancia y tonos van de 0 a 1; las octavas, en octavas; el eq, en dB
+  function readFx() {
+    return {
+      eq: [0, 1, 2, 3, 4].map((i) => num(`fx-eq${i}`)),
+      metal: {
+        mix: num('fx-metal-mix') / 100,
+        res: num('fx-metal-res') / 100,
+        tone: num('fx-metal-tone') / 100,
+        oct: num('fx-metal-oct'),
+      },
+      ring: { mix: num('fx-ring-mix') / 100, oct: num('fx-ring-oct'), wave: ringWave.dataset.value },
+      delay: {
+        mix: num('fx-delay-mix') / 100,
+        time: delayTime(num('fx-delay-time')),
+        fb: num('fx-delay-fb') / 100,
+        toneHz: 600 * (16000 / 600) ** (num('fx-delay-tone') / 100),
+      },
+      reverb: {
+        mix: num('fx-verb-mix') / 100,
+        size: verbSize(num('fx-verb-size')),
+        tone: num('fx-verb-tone') / 100,
+      },
+    };
+  }
   // restablecer: todo a como suena sin efectos
   $('fx-reset').addEventListener('click', () => {
     fxReady = false;
@@ -291,6 +317,7 @@ export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush,
     emitFx();
   });
   fxReady = true;
+  // la nota a la que están afinados el metal y el anillo (la fija update)
   const fxNotes = { metal: $('fx-metal-note'), ring: $('fx-ring-note') };
   const fxNoteLast = { metal: '', ring: '' };
 
@@ -366,7 +393,7 @@ export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush,
 
     // una luz arrastrada en la escena: se abre su pestaña y sus deslizadores la siguen
     showLight(i) {
-      selectTab(i === 0 ? 'luz-a' : 'luz-b');
+      selectTab(i === 0 ? 'light-a' : 'light-b');
     },
 
     isHoldingLight(i) {
@@ -421,7 +448,7 @@ export function createUI({ onStyle, onDetail, onLook, onAxes, onLights, onBrush,
 
         if (f.role !== L.role) {
           L.role = f.role;
-          r.role.textContent = f.role;
+          r.role.textContent = ROLE_LABEL[f.role];
           // cambio de palabra con un fundido breve y algo de desenfoque
           if (!reducedMotion()) {
             r.role.animate(

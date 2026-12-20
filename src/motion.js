@@ -8,7 +8,6 @@
 // - todo debe poder interrumpirse: se amortigua hacia un objetivo, no se encadenan timelines
 
 export const EASE_OUT_CSS = 'cubic-bezier(0.23, 1, 0.32, 1)';
-export const EASE_IN_OUT_CSS = 'cubic-bezier(0.77, 0, 0.175, 1)';
 
 // Bezier cúbica igual a la de CSS, para que JS y CSS compartan exactamente la misma curva.
 export function cubicBezier(x1, y1, x2, y2) {

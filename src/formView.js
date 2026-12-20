@@ -198,27 +198,25 @@ export class FormView {
     this.center.copy(this.formCenter).multiplyScalar(1 - g); // el centro de la pirámide es el origen
     this.distance = this.formDistance + (this._fit(GUIDE_RADIUS * 1.06) - this.formDistance) * g;
     this.frame.setOpacity(g);
+    if (Math.abs(this.guides.visibility - g) > 1e-4) this.guides.setVisibility(g);
+    this.guides.group.visible = g > 0.001;
     const inkStep = Math.max(0, dt) / INK_S;
     this.inkT = this.level >= 2 ? Math.min(1, this.inkT + inkStep) : Math.max(0, this.inkT - inkStep);
     this.frame.setInkOpacity(this.inkT * (2 - this.inkT)); // ease-out
     // zoom a la forma (solo si hay forma)
     const zoomTarget = b.empty ? 0 : this.zoom;
-    {
-      const { k, c } = zoomTarget > this.zoomK ? ZOOM_IN : ZOOM_OUT;
-      this._zoomV += ((zoomTarget - this.zoomK) * k - this._zoomV * c) * sdt;
-      this.zoomK += this._zoomV * sdt;
-      if (this.zoomK <= 0 || this.zoomK >= 1) {
-        this.zoomK = Math.max(0, Math.min(1, this.zoomK));
-        this._zoomV = 0;
-      }
+    const { k, c } = zoomTarget > this.zoomK ? ZOOM_IN : ZOOM_OUT;
+    this._zoomV += ((zoomTarget - this.zoomK) * k - this._zoomV * c) * sdt;
+    this.zoomK += this._zoomV * sdt;
+    if (this.zoomK <= 0 || this.zoomK >= 1) {
+      this.zoomK = Math.max(0, Math.min(1, this.zoomK));
+      this._zoomV = 0;
     }
     if (this.zoomK > 1e-4) {
       const z = this.zoomK;
       this.center.lerp(this.formCenter, z);
       this.distance += (this.formDistance / ZOOM - this.distance) * z;
     }
-    if (Math.abs(this.guides.visibility - g) > 1e-4) this.guides.setVisibility(g);
-    this.guides.group.visible = g > 0.001;
 
     this.mesh.position.copy(this.center).negate(); // el pivote gira alrededor del centro de la forma
     // los arcos de las luces rodean el centro de la pirámide, esté donde esté en pantalla
@@ -238,8 +236,7 @@ export class FormView {
       const { hue, sat } = this.field.look;
       this._dustColor.setHSL((((hue % 360) + 360) % 360) / 360, sat, 0.92 - 0.3 * sat);
       this.pivot.updateMatrixWorld(true);
-      const halfView = this.distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-      this.dust.emit(this.field, this.mesh.matrixWorld, { now, dist: halfView * 2.3, color: this._dustColor });
+      this.dust.emit(this.field, this.mesh.matrixWorld, { now, halfView: half, color: this._dustColor });
     }
     this.dust.update(now, this.distance, this.field.death);
   }

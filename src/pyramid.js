@@ -285,12 +285,10 @@ export class Pyramid {
 
   // Cada cuadro: repinta las caras con tinta desvaneciéndose (unas 30 veces por segundo).
   updateInk(now) {
-    let finished = false;
     for (const [id, f] of this.inkFade) {
       if (now - f.start >= f.dur) {
         this.inkFade.delete(id);
         this.deadInk.add(id);
-        finished = true;
       }
     }
     for (const face of this.faces) {
@@ -301,7 +299,6 @@ export class Pyramid {
         if (done) face.fadingUntil = 0;
       }
     }
-    return finished;
   }
 
   _inkAlpha(p, now) {
@@ -322,18 +319,13 @@ export class Pyramid {
     face.texture.needsUpdate = true;
   }
 
-  // Devuelve los índices de las caras afectadas.
+  // quita los trazos de un gesto y repinta las caras que tocaba
   removeGesture(gesture) {
-    const touched = [];
     for (const face of this.faces) {
       const before = face.strokes.length;
       face.strokes = face.strokes.filter((s) => s.gesture !== gesture);
-      if (face.strokes.length !== before) {
-        this.redraw(face);
-        touched.push(face.index);
-      }
+      if (face.strokes.length !== before) this.redraw(face);
     }
-    return touched;
   }
 
   // Los trazos para otra ventana: puntos (x, y, w, grano) y qué tinta se desvanece.

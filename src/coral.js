@@ -68,7 +68,7 @@ function mulberry32(seed) {
   };
 }
 
-const easeOut = (g) => 1 - (1 - g) * (1 - g);
+const easeOutQuad = (g) => 1 - (1 - g) * (1 - g);
 
 // ondulación suave del grosor a lo largo de las ramas (no repite a la vista)
 const lump = (x, y, z) => Math.sin(x * 31.7 + z * 13.1 + 1.3) * Math.sin(y * 27.3 - x * 11.9 + 0.7);
@@ -119,10 +119,6 @@ export class CoralBuilder {
 
     this.level = -1;
     this._reset(0);
-  }
-
-  get nodes() {
-    return this.n;
   }
 
   // ¿hay algo que animar? (ramas estirándose o desprendiéndose)
@@ -236,7 +232,7 @@ export class CoralBuilder {
     const dup2 = (D * 0.4) ** 2;
     const { px, py, pz, parent, birth, firstChild, nextSib, _sx: sx, _sy: sy, _sz: sz, _cnt: cnt } = this;
     const touched = this._touched;
-    let alive = this.alive;
+    const alive = this.alive;
 
     for (let iter = 0; iter < MAX_ITER && alive.length && this.n < MAX_NODES; iter++) {
       // cada punto tira de su rama más cercana
@@ -395,7 +391,7 @@ export class CoralBuilder {
     const n = 2 + Math.round(r * 240);
     for (let k = 0; k < n; k++) {
       const u = Math.random();
-      let ox = Math.random() - 0.5, oy = Math.random() - 0.5, oz = Math.random() - 0.5;
+      const ox = Math.random() - 0.5, oy = Math.random() - 0.5, oz = Math.random() - 0.5;
       const ol = Math.hypot(ox, oy, oz) || 1;
       const rr = (r * 0.9) / ol;
       this.dust.push(
@@ -420,7 +416,8 @@ export class CoralBuilder {
     const move = (arr) => {
       for (let i = 0; i < n; i++) if (map[i] >= 0) arr[map[i]] = arr[i];
     };
-    for (const arr of [this.px, this.py, this.pz, this.birth, this.owner, this.doomed, this.isGone, this.goneAt, this.R]) move(arr);
+    const perNode = [this.px, this.py, this.pz, this.birth, this.owner, this.doomed, this.isGone, this.goneAt, this.R];
+    for (const arr of perNode) move(arr);
     for (let i = 0; i < n; i++) {
       if (map[i] < 0) continue;
       const p = this.parent[i];
@@ -452,7 +449,7 @@ export class CoralBuilder {
     // estiramiento de cada tramo (los padres siempre van antes que los hijos)
     for (let i = 0; i < n; i++) {
       const t = (now - birth[i]) / SEG_MS;
-      g[i] = t <= 0 ? 0 : t >= 1 ? 1 : easeOut(t);
+      g[i] = t <= 0 ? 0 : t >= 1 ? 1 : easeOutQuad(t);
       // lo que se desprende adelgaza hasta desaparecer (y ya no se dibuja)
       fade[i] = 1;
       if (isGone[i]) {
@@ -619,8 +616,10 @@ export class CoralBuilder {
   _v(ring, j, tip) {
     const w = this._w;
     const o = j * 3;
-    this.positions[w] = ring.p[o]; this.positions[w + 1] = ring.p[o + 1]; this.positions[w + 2] = ring.p[o + 2];
-    this.normals[w] = ring.n[o]; this.normals[w + 1] = ring.n[o + 1]; this.normals[w + 2] = ring.n[o + 2];
+    for (let k = 0; k < 3; k++) {
+      this.positions[w + k] = ring.p[o + k];
+      this.normals[w + k] = ring.n[o + k];
+    }
     this.tips[w / 3] = tip;
     this._w = w + 3;
   }

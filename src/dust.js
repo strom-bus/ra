@@ -85,7 +85,7 @@ const FRAG = /* glsl */ `
   }
 `;
 
-const MODE = { deriva: 0, explosion: 1, implosion: 2 };
+const MODE = { drift: 0, explosion: 1, implosion: 2 };
 
 const _p = new THREE.Vector3();
 const _c = new THREE.Vector3();
@@ -195,22 +195,23 @@ export class Dust {
 
   // Suelta el polvo de este cuadro de la forma (field.dustFrame).
   // matrix: de forma a mundo (el centro del mundo es el centro de la forma) ·
-  // dist: cuánto viaja hasta salir de la pantalla · color: THREE.Color
-  emit(field, matrix, { now, dist, color }) {
+  // halfView: media altura de la vista a la distancia de la forma · color: THREE.Color
+  emit(field, matrix, { now, halfView, color }) {
     const { pts, groups } = field.dustFrame;
     if (!pts.length) return;
     const death = field.death;
     const mode = MODE[death.mode] ?? 0;
     const dur = field.dustMs / 1000;
     // el coral revienta y el cristal se quiebra: su polvo sale todo junto
-    const detach = (field.style === 'coral' || field.style === 'cristal' ? field.breakMs : field.detachMs) / 1000;
+    const detach = (field.style === 'coral' || field.style === 'crystal' ? field.breakMs : field.detachMs) / 1000;
     // partículas más grandes, menos (y al revés), para que el polvo pese parecido
     const density = Math.min(3, Math.max(0.12, dustSizeFactor(death.size) ** -1.5));
     const P = this.pos.array, D = this.dir.array, X = this.scatter.array, T = this.t0.array;
     const U = this.dur.array, S = this.seed.array, M = this.mode.array, C = this.color.array;
     const first = this.next;
     let written = 0;
-    const halfH = dist / 2.3;       // media altura de la vista
+    const halfH = halfView;
+    const dist = halfView * 2.3;    // cuánto viaja el polvo: hasta salir de la pantalla
     const halfW = halfH * 1.6;      // media anchura, aproximada
     for (let q = 0; q < groups.length; q += 3) {
       const groupStart = written;
