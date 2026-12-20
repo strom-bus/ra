@@ -8,6 +8,8 @@ Dibuja sobre las caras de una pirámide que gira. Los trazos se vuelven una form
 
 RA fue creado como un ejercicio creativo rápido por Gabriel Castillo, Sebastian Quispe y Wilhelm Schütze en [Colmena](https://linktr.ee/_COLMENA), Lima, diciembre de 2026.
 
+Gracias a Luis Sierra y Omar Córdova por sus comentarios y aportes en las pruebas finales.
+
 ## Cómo se usa
 
 - Arrastra sobre una cara de la pirámide para dibujar. Arrastra en el vacío para girarla.
